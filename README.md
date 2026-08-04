@@ -128,10 +128,11 @@ export PI_LANGFUSE_MAX_PAYLOAD_NODES=2000        # max total nodes per payload
 ```
 
 The finite 12,000-character default still applies to ordinary strings. Complete
-valid base64 Data URIs, whether whole strings or embedded in text, bypass only
-this cap and only in capture-enabled generation inputs so the Langfuse OTel SDK
-can extract and upload them. Surrounding text remains redacted and capped;
-malformed or truncation-damaged candidates become bounded markers. No separate
+SDK-extractable base64 Data URIs with safe, unparameterized RFC token/token media
+types, whether whole strings or embedded in text, bypass only this cap and only
+in capture-enabled generation inputs so the Langfuse OTel SDK can extract and
+upload them. Surrounding text remains redacted and capped; parameterized, unsafe,
+malformed, or truncation-damaged candidates become bounded markers. No separate
 media size limit is added.
 
 Metadata, model parameters, errors, outputs, and uncaptured inputs never preserve

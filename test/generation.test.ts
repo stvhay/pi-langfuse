@@ -54,7 +54,8 @@ function makeAgentState(root: LangfuseObservation): AgentState {
   };
 }
 
-const TEST_MEDIA = "data:image/png;base64,AKIA1234567890ABCDEF/Users/alice";
+const TEST_MEDIA = "data:image/png;base64,aGVsbG8=";
+const PARAMETERIZED_MEDIA = "data:image/png;charset=utf-8;base64,aGVsbG8=";
 
 async function recordGeneration(
   event: Record<string, unknown>,
@@ -130,6 +131,17 @@ test("startGeneration replaces malformed media with a bounded marker", async () 
   assert.doesNotMatch(image, /data:|A{16}/);
 });
 
+test("startGeneration rejects parameterized media before the OTel path", async () => {
+  const generation = await recordGeneration(
+    { payload: { image: PARAMETERIZED_MEDIA } },
+    { limits: { ...DEFAULT_LIMITS, maxString: 16 } },
+  );
+  const image = String((generation?.body?.input as Record<string, unknown>).image);
+
+  assert.equal(image, "[malformed media data URI]");
+  assert.doesNotMatch(image, /data:|base64|aGVsbG8/);
+});
+
 test("startGeneration replaces truncation-damaged media candidates", async () => {
   const generation = await recordGeneration({
     payload: { image: "prefix data:image/png;base64,aGV... [truncated] suffix" },
@@ -149,38 +161,38 @@ test("capture-disabled generation input cannot leak media through model paramete
   const persisted = JSON.stringify(generation?.body);
 
   assert.equal(generation?.body?.input, undefined);
-  assert.doesNotMatch(persisted, /data:image\/png;base64|AKIA1234567890ABCDEF|\/Users\/alice/);
+  assert.doesNotMatch(persisted, /data:image\/png;base64|aGVsbG8=/);
   assert.match(persisted, /media data URI omitted/);
 });
 
-test("startGeneration omits media from model parameters", async () => {
-  const generation = await recordGeneration({ payload: { reasoning_effort: `prefix ${TEST_MEDIA} suffix` } });
+test("startGeneration rejects parameterized media in model parameters", async () => {
+  const generation = await recordGeneration({ payload: { reasoning_effort: `prefix ${PARAMETERIZED_MEDIA} suffix` } });
   const parameter = String(generation?.body?.modelParameters?.reasoning_effort);
 
-  assert.equal(parameter, "prefix [media data URI omitted] suffix");
-  assert.doesNotMatch(parameter, /data:image|AKIA|Users/);
+  assert.equal(parameter, "prefix [malformed media data URI] suffix");
+  assert.doesNotMatch(parameter, /data:image|base64|aGVsbG8/);
 });
 
-test("startGeneration omits media from metadata", async () => {
+test("startGeneration rejects parameterized media in metadata", async () => {
   const generation = await recordGeneration({
     payload: { prompt: "hello" },
-    url: `prefix ${TEST_MEDIA} suffix`,
+    url: `prefix ${PARAMETERIZED_MEDIA} suffix`,
   });
   const url = String(generation?.body?.metadata?.url);
 
-  assert.equal(url, "prefix [media data URI omitted] suffix");
-  assert.doesNotMatch(url, /data:image|AKIA|Users/);
+  assert.equal(url, "prefix [malformed media data URI] suffix");
+  assert.doesNotMatch(url, /data:image|base64|aGVsbG8/);
 });
 
-test("generation errors omit media from status messages", async () => {
+test("generation errors reject parameterized media from status messages", async () => {
   const generation = await recordGeneration(
     { payload: { prompt: "hello" } },
-    { response: { error: `provider rejected ${TEST_MEDIA}` } },
+    { response: { error: `provider rejected ${PARAMETERIZED_MEDIA}` } },
   );
   const statusMessage = String(generation?.updates.at(-1)?.statusMessage);
 
-  assert.equal(statusMessage, "provider rejected [media data URI omitted]");
-  assert.doesNotMatch(statusMessage, /data:image|AKIA|Users/);
+  assert.equal(statusMessage, "provider rejected [malformed media data URI]");
+  assert.doesNotMatch(statusMessage, /data:image|base64|aGVsbG8/);
 });
 
 test("startGeneration parses serialized input before preserving media", async () => {
