@@ -8,6 +8,7 @@ export interface RedactOptions {
   maxArrayItems: number;
   maxObjectKeys: number;
   maxStringLength: number;
+  preserveMedia: boolean;
 }
 
 function defaultOptions(): RedactOptions {
@@ -17,7 +18,42 @@ function defaultOptions(): RedactOptions {
     maxArrayItems: limits.maxArrayItems,
     maxObjectKeys: limits.maxObjectKeys,
     maxStringLength: limits.maxString,
+    preserveMedia: false,
   };
+}
+
+const BASE64_DATA_URI_RE = /^data:[^;,\s]+;base64,([A-Za-z0-9+/]+={0,2})$/;
+const MEDIA_DATA_URI_CANDIDATE_RE = /data:[^;,\s"'\\]+;base64,[^,\s"'\\)}\]]*/g;
+export const MALFORMED_MEDIA_DATA_URI = "[malformed media data URI]";
+export const OMITTED_MEDIA_DATA_URI = "[media data URI omitted]";
+
+export function isLangfuseMediaDataUri(value: string): boolean {
+  const encoded = value.match(BASE64_DATA_URI_RE)?.[1];
+  if (!encoded) {
+    return false;
+  }
+  return encoded.endsWith("=") ? encoded.length % 4 === 0 : encoded.length % 4 !== 1;
+}
+
+export function mapMediaDataUriSegments(
+  value: string,
+  replaceMedia: (media: string) => string,
+  replaceText: (text: string) => string = (text) => text,
+): string {
+  let output = "";
+  let offset = 0;
+  let matched = false;
+
+  for (const match of value.matchAll(MEDIA_DATA_URI_CANDIDATE_RE)) {
+    matched = true;
+    output += replaceText(value.slice(offset, match.index));
+    output += isLangfuseMediaDataUri(match[0])
+      ? replaceMedia(match[0])
+      : MALFORMED_MEDIA_DATA_URI;
+    offset = match.index + match[0].length;
+  }
+
+  return matched ? output + replaceText(value.slice(offset)) : replaceText(value);
 }
 
 const SECRET_ASSIGNMENT_RE =
@@ -40,9 +76,11 @@ function truncate(value: string, maxStringLength: number): string {
 }
 
 export function redactString(value: string, options: Partial<RedactOptions> = {}): string {
+  if (value === MALFORMED_MEDIA_DATA_URI || value === OMITTED_MEDIA_DATA_URI) {
+    return value;
+  }
   const merged = { ...defaultOptions(), ...options };
-  const truncated = truncate(value, merged.maxStringLength);
-  return truncated
+  const redactText = (text: string) => truncate(text, merged.maxStringLength)
     .replace(PRIVATE_KEY_RE, REDACTED)
     .replace(BEARER_RE, REDACTED)
     .replace(KNOWN_TOKEN_RE, REDACTED)
@@ -51,6 +89,12 @@ export function redactString(value: string, options: Partial<RedactOptions> = {}
       const envSuffix = path.match(/([/\\]\.env(?:\.[A-Za-z0-9_-]+)?)$/)?.[1];
       return `${hashPath(envSuffix ? path.slice(0, -envSuffix.length) : path)}${envSuffix ?? ""}`;
     });
+
+  return mapMediaDataUriSegments(
+    value,
+    merged.preserveMedia ? (media) => media : () => OMITTED_MEDIA_DATA_URI,
+    redactText,
+  );
 }
 
 function visit(value: unknown, options: RedactOptions, depth: number, seen: WeakSet<object>): unknown {

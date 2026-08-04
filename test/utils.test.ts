@@ -60,6 +60,30 @@ test("shapePayload preserves circular protection for normal payloads", () => {
   });
 });
 
+test("shapePayload parses serialized JSON before preserving media", () => {
+  const media = "data:image/png;base64,AKIA1234567890ABCDEF/Users/alice";
+  const shaped = shapePayload(
+    JSON.stringify({ image: media, prompt: "p".repeat(100) }),
+    { maxString: 16, preserveMedia: true },
+  ) as Record<string, unknown>;
+
+  assert.equal(shaped.image, media);
+  assert.equal(shaped.prompt, `${"p".repeat(16)}... [truncated]`);
+});
+
+test("extractModelParameters omits valid and malformed media", () => {
+  const params = extractModelParameters({
+    reasoning_effort: "prefix data:image/png;base64,aGVsbG8= suffix",
+    topP: "data:image/png;base64,A",
+  });
+
+  assert.deepEqual(params, {
+    reasoning_effort: "prefix [media data URI omitted] suffix",
+    topP: "[malformed media data URI]",
+  });
+  assert.doesNotMatch(JSON.stringify(params), /data:image\/png;base64|aGVsbG8=/);
+});
+
 test("extractModelParameters keeps supported scalar request parameters only", () => {
   const params = extractModelParameters({
     temperature: 0.2,

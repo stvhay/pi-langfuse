@@ -1,6 +1,7 @@
 import type { LangfuseRuntime, LangfuseScoreClient, PendingScore } from "./types.js";
 import { state } from "./state.js";
 import { randomUUID } from "node:crypto";
+import { redactValue } from "./redaction.js";
 
 let runtime: LangfuseRuntime | null = null;
 let registeredContextManager: OtelContextManager | null = null;
@@ -378,19 +379,26 @@ function mergeMetadata(current: Record<string, unknown> | undefined, next: Recor
   return next ? { ...(current ?? {}), ...next } : current;
 }
 
+function prepareRestFallbackValue(value: unknown): unknown {
+  return redactValue(value);
+}
+
 function applyObservationUpdate(record: RestFallbackObservation, body: Record<string, unknown> | undefined) {
   if (!body) {
     return;
   }
 
-  if ("input" in body) record.input = body.input;
-  if ("output" in body) record.output = body.output;
+  if ("input" in body) record.input = prepareRestFallbackValue(body.input);
+  if ("output" in body) record.output = prepareRestFallbackValue(body.output);
   if ("metadata" in body && body.metadata && typeof body.metadata === "object") {
-    record.metadata = mergeMetadata(record.metadata, body.metadata as Record<string, unknown>);
+    record.metadata = mergeMetadata(
+      record.metadata,
+      prepareRestFallbackValue(body.metadata) as Record<string, unknown>,
+    );
   }
   if (typeof body.model === "string") record.model = body.model;
   if (body.modelParameters && typeof body.modelParameters === "object") {
-    record.modelParameters = body.modelParameters as Record<string, string | number>;
+    record.modelParameters = prepareRestFallbackValue(body.modelParameters) as Record<string, string | number>;
   }
   if (body.usageDetails && typeof body.usageDetails === "object") {
     record.usageDetails = body.usageDetails as Record<string, number>;
@@ -399,7 +407,9 @@ function applyObservationUpdate(record: RestFallbackObservation, body: Record<st
     record.costDetails = body.costDetails as Record<string, number>;
   }
   if (typeof body.level === "string") record.level = body.level as RestFallbackObservation["level"];
-  if (typeof body.statusMessage === "string") record.statusMessage = body.statusMessage;
+  if (typeof body.statusMessage === "string") {
+    record.statusMessage = prepareRestFallbackValue(body.statusMessage) as string;
+  }
   const completionStartTime = toIso(body.completionStartTime);
   if (completionStartTime) record.completionStartTime = completionStartTime;
 }
@@ -409,10 +419,13 @@ function applyTraceUpdate(store: RestFallbackStore, body: Record<string, unknown
     return;
   }
 
-  if ("input" in body) store.trace.input = body.input;
-  if ("output" in body) store.trace.output = body.output;
+  if ("input" in body) store.trace.input = prepareRestFallbackValue(body.input);
+  if ("output" in body) store.trace.output = prepareRestFallbackValue(body.output);
   if ("metadata" in body && body.metadata && typeof body.metadata === "object") {
-    store.trace.metadata = mergeMetadata(store.trace.metadata, body.metadata as Record<string, unknown>);
+    store.trace.metadata = mergeMetadata(
+      store.trace.metadata,
+      prepareRestFallbackValue(body.metadata) as Record<string, unknown>,
+    );
   }
 }
 
@@ -431,6 +444,7 @@ function wrapObservation(
   const id = observation.id || randomUUID();
   const traceId = observation.traceId || store.trace?.id || randomUUID();
   const metadata = body?.metadata && typeof body.metadata === "object" ? body.metadata as Record<string, unknown> : undefined;
+  const fallbackMetadata = prepareRestFallbackValue(metadata) as Record<string, unknown> | undefined;
   const record: RestFallbackObservation = {
     id,
     traceId,
@@ -438,7 +452,7 @@ function wrapObservation(
     type: observationType(asType),
     startTime: nowIso(),
     parentObservationId,
-    metadata: mergeMetadata(metadata, asType && asType !== "generation" && asType !== "span" ? { langfuseObservationType: asType } : undefined),
+    metadata: mergeMetadata(fallbackMetadata, asType && asType !== "generation" && asType !== "span" ? { langfuseObservationType: asType } : undefined),
   };
   applyObservationUpdate(record, body);
 
@@ -450,9 +464,9 @@ function wrapObservation(
       id: traceId,
       timestamp: record.startTime,
       name,
-      input: body?.input,
-      sessionId: typeof metadata?.sessionId === "string" ? metadata.sessionId : state.currentSessionId || undefined,
-      metadata,
+      input: prepareRestFallbackValue(body?.input),
+      sessionId: typeof fallbackMetadata?.sessionId === "string" ? fallbackMetadata.sessionId : state.currentSessionId || undefined,
+      metadata: fallbackMetadata,
     };
   }
 
@@ -562,13 +576,24 @@ async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal,
   }
   store.attempted = true;
 
+  const trace = store.trace;
+  trace.input = prepareRestFallbackValue(trace.input);
+  trace.output = prepareRestFallbackValue(trace.output);
+  trace.metadata = prepareRestFallbackValue(trace.metadata) as Record<string, unknown> | undefined;
+  for (const observation of store.observations) {
+    observation.input = prepareRestFallbackValue(observation.input);
+    observation.output = prepareRestFallbackValue(observation.output);
+    observation.metadata = prepareRestFallbackValue(observation.metadata) as Record<string, unknown> | undefined;
+    observation.modelParameters = prepareRestFallbackValue(observation.modelParameters) as Record<string, string | number> | undefined;
+    observation.statusMessage = prepareRestFallbackValue(observation.statusMessage) as string | undefined;
+  }
+
   const remainingMs = Math.max(0, deadline - Date.now());
   const visibilityTimeoutMs = Math.min(OTEL_VISIBILITY_TIMEOUT_MS, Math.floor(remainingMs / 2));
-  if (await waitForTraceVisibility(rt, store.trace.id, signal, visibilityTimeoutMs)) {
+  if (await waitForTraceVisibility(rt, trace.id, signal, visibilityTimeoutMs)) {
     return;
   }
 
-  const trace = store.trace;
   const batch: any[] = [
     {
       type: "trace-create",
