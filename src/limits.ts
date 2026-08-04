@@ -16,7 +16,7 @@ import { state } from "./state.js";
  * read the resolved values via `getLimits()` rather than the raw constants.
  */
 export interface PayloadLimits {
-  /** Max characters kept per captured string (generation/agent inputs, outputs, system prompt). */
+  /** Max characters kept per ordinary captured string; complete captured generation-input media is extracted separately. */
   readonly maxString: number;
   /** Max characters kept for tool inputs/outputs (their payloads run larger than chat strings). */
   readonly maxToolPayload: number;
