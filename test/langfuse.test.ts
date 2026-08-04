@@ -20,8 +20,11 @@ import * as tracing from "@langfuse/tracing";
 import { context } from "@opentelemetry/api";
 import { AsyncHooksContextManager } from "@opentelemetry/context-async-hooks";
 
-const TEST_MEDIA = "data:image/png;base64,AKIA1234567890ABCDEF/Users/alice";
-const TEST_MEDIA_REFERENCE = "@@@langfuseMedia:type=image/png|id=Uu29bPDaHGVlL4YOi3_Elp|source=base64_data_uri@@@";
+const TEST_MEDIA = "data:image/png;base64,aGVsbG8=";
+const PARAMETERIZED_MEDIA = "data:image/png;charset=utf-8;base64,aGVsbG8=";
+const SECRET_TYPE_MEDIA = "data:image/AKIA1234567890ABCDEF;base64,aGVsbG8=";
+const PATH_TYPE_MEDIA = "data:image//Users/alice;base64,aGVsbG8=";
+const TEST_MEDIA_REFERENCE = "@@@langfuseMedia:type=image/png|id=LPJNul-wow4m6Dsqxbninh|source=base64_data_uri@@@";
 
 function never(): Promise<void> {
   return new Promise(() => {});
@@ -143,7 +146,13 @@ test("Langfuse OTel extracts whole and embedded media after finite shaping", asy
   try {
     tracing.setLangfuseTracerProvider(tracerProvider);
     const input = shapePayload(
-      { image: TEST_MEDIA, embedded: `prefix ${TEST_MEDIA} suffix` },
+      {
+        image: TEST_MEDIA,
+        embedded: `prefix ${TEST_MEDIA} suffix`,
+        parameterized: PARAMETERIZED_MEDIA,
+        secretType: SECRET_TYPE_MEDIA,
+        pathType: PATH_TYPE_MEDIA,
+      },
       { maxString: 16, preserveMedia: true },
     );
     const observation = tracing.startObservation("media-generation", { input }, { asType: "generation" });
@@ -152,7 +161,8 @@ test("Langfuse OTel extracts whole and embedded media after finite shaping", asy
 
     const persisted = JSON.stringify(exportedSpans[0]?.attributes);
     assert.equal(persisted.split(TEST_MEDIA_REFERENCE).length, 3);
-    assert.doesNotMatch(persisted, /data:image\/png;base64|AKIA1234567890ABCDEF|\/Users\/alice/);
+    assert.equal(persisted.match(/\[malformed media data URI\]/g)?.length, 3);
+    assert.doesNotMatch(persisted, /data:|;base64,|aGVsbG8=|AKIA1234567890ABCDEF|\/Users\/alice/);
   } finally {
     tracing.setLangfuseTracerProvider(previousProvider);
     await tracerProvider.shutdown();
@@ -171,7 +181,11 @@ test("runtime keeps raw media only on the transient OTel path", async () => {
     };
     testRuntime = await getRuntime();
     const input = shapePayload(
-      { image: TEST_MEDIA, embedded: `prefix ${TEST_MEDIA} suffix` },
+      {
+        image: TEST_MEDIA,
+        embedded: `prefix ${TEST_MEDIA} suffix`,
+        parameterized: PARAMETERIZED_MEDIA,
+      },
       { maxString: 16, preserveMedia: true },
     );
     const observation = testRuntime.startObservation(
@@ -183,8 +197,11 @@ test("runtime keeps raw media only on the transient OTel path", async () => {
     const otelInput = String((observation as any).otelSpan.attributes["langfuse.observation.input"]);
     const fallbackInput = JSON.stringify((testRuntime.restFallback as any).observations[0].input);
     assert.ok(otelInput.includes(TEST_MEDIA));
+    assert.match(otelInput, /\[malformed media data URI\]/);
+    assert.doesNotMatch(otelInput, /charset=utf-8/);
     assert.match(fallbackInput, /\[media data URI omitted\]/);
-    assert.doesNotMatch(fallbackInput, /data:image\/png;base64|AKIA1234567890ABCDEF|\/Users\/alice/);
+    assert.match(fallbackInput, /\[malformed media data URI\]/);
+    assert.doesNotMatch(fallbackInput, /data:|base64|aGVsbG8=|charset=utf-8/);
     assert.doesNotMatch(fallbackInput, /@@@langfuseMedia/);
   } finally {
     __setRuntimeForTest(null);
@@ -217,6 +234,9 @@ test("REST fallback sends omission markers instead of raw or synthetic media ref
           image: TEST_MEDIA,
           embedded: `prefix ${TEST_MEDIA} suffix`,
           serialized: `{"image":"${TEST_MEDIA}"}`,
+          parameterized: PARAMETERIZED_MEDIA,
+          secretType: SECRET_TYPE_MEDIA,
+          pathType: PATH_TYPE_MEDIA,
         },
       },
       observations: [],
@@ -239,9 +259,13 @@ test("REST fallback sends omission markers instead of raw or synthetic media ref
 
     const ingestion = requests.find((request) => request.method === "POST")?.body ?? "";
     assert.match(ingestion, /\[media data URI omitted\]/);
-    assert.doesNotMatch(ingestion, /data:image\/png;base64|AKIA1234567890ABCDEF|\/Users\/alice/);
+    assert.match(ingestion, /\[malformed media data URI\]/);
+    assert.doesNotMatch(ingestion, /data:|base64|aGVsbG8=|AKIA1234567890ABCDEF|\/Users\/alice/);
     assert.doesNotMatch(ingestion, /@@@langfuseMedia/);
-    assert.doesNotMatch(JSON.stringify(runtime.restFallback), /data:image\/png;base64|AKIA1234567890ABCDEF|\/Users\/alice/);
+    assert.doesNotMatch(
+      JSON.stringify(runtime.restFallback),
+      /data:|base64|aGVsbG8=|AKIA1234567890ABCDEF|\/Users\/alice/,
+    );
   } finally {
     __setRuntimeForTest(null);
     globalThis.fetch = originalFetch;

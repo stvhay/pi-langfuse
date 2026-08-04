@@ -22,17 +22,66 @@ function defaultOptions(): RedactOptions {
   };
 }
 
-const BASE64_DATA_URI_RE = /^data:[^;,\s]+;base64,([A-Za-z0-9+/]+={0,2})$/;
-const MEDIA_DATA_URI_CANDIDATE_RE = /data:[^;,\s"'\\]+;base64,[^,\s"'\\)}\]]*/g;
+const MEDIA_DATA_URI_CANDIDATE_RE = /(?<![A-Za-z0-9])data:[^,\s"\\)}\]]*(?:,[^\s"'\\)}\]]*)?/gi;
+const MIME_TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const SAFE_MEDIA_TYPE_RE = new RegExp(`^${MIME_TOKEN}/${MIME_TOKEN}$`);
+const BASE64_VALUE_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}(?:==)?|[A-Za-z0-9+/]{3}=?)?$/;
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 export const MALFORMED_MEDIA_DATA_URI = "[malformed media data URI]";
 export const OMITTED_MEDIA_DATA_URI = "[media data URI omitted]";
 
-export function isLangfuseMediaDataUri(value: string): boolean {
-  const encoded = value.match(BASE64_DATA_URI_RE)?.[1];
-  if (!encoded) {
+const SECRET_ASSIGNMENT_RE =
+  /\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASS|API[_-]?KEY|PRIVATE[_-]?KEY|AUTH|COOKIE)[A-Z0-9_]*)\s*=\s*([^\s"'`]+)/gi;
+const PRIVATE_KEY_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+const BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi;
+const KNOWN_TOKEN_RE =
+  /\b(?:sk-(?:lf|ant|proj|live|test)[A-Za-z0-9_-]*|pk-lf-[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]{20,}|npm_[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b/g;
+const ABSOLUTE_PATH_RE =
+  /(?:\/Users\/[^/\s]+|\/home\/[^/\s]+|\/private\/tmp|\/tmp|[A-Za-z]:\\Users\\[^\\\s]+)(?:[^\s"'`]*)/g;
+const SENSITIVE_FIELD_RE =
+  /^(authorization|cookie|setcookie|xapikey|apikey|token|accesstoken|refreshtoken|secret|secretkey|password|passwd|privatekey)$/;
+
+export function hashPath(path: string): string {
+  return `[PATH_HASH:${createHash("sha256").update(path).digest("hex").slice(0, 12)}]`;
+}
+
+function redactSensitiveText(value: string): string {
+  return value
+    .replace(PRIVATE_KEY_RE, REDACTED)
+    .replace(BEARER_RE, REDACTED)
+    .replace(KNOWN_TOKEN_RE, REDACTED)
+    .replace(SECRET_ASSIGNMENT_RE, (_match, key: string) => `${key}=${REDACTED}`)
+    .replace(ABSOLUTE_PATH_RE, (path: string) => {
+      const envSuffix = path.match(/([/\\]\.env(?:\.[A-Za-z0-9_-]+)?)$/)?.[1];
+      return `${hashPath(envSuffix ? path.slice(0, -envSuffix.length) : path)}${envSuffix ?? ""}`;
+    });
+}
+
+function hasValidBase64Encoding(value: string): boolean {
+  if (!value || !BASE64_VALUE_RE.test(value)) {
     return false;
   }
-  return encoded.endsWith("=") ? encoded.length % 4 === 0 : encoded.length % 4 !== 1;
+
+  const unpadded = value.replace(/=+$/, "");
+  const remainder = unpadded.length % 4;
+  const finalIndex = BASE64_ALPHABET.indexOf(unpadded.at(-1) ?? "");
+  return remainder === 0
+    || (remainder === 2 && (finalIndex & 0b1111) === 0)
+    || (remainder === 3 && (finalIndex & 0b11) === 0);
+}
+
+export function isLangfuseMediaDataUri(value: string): boolean {
+  const separator = ";base64,";
+  const separatorIndex = value.indexOf(separator);
+  if (!value.startsWith("data:") || separatorIndex < 6) {
+    return false;
+  }
+
+  const mediaType = value.slice(5, separatorIndex);
+  const encoded = value.slice(separatorIndex + separator.length);
+  return SAFE_MEDIA_TYPE_RE.test(mediaType)
+    && hasValidBase64Encoding(encoded)
+    && redactSensitiveText(value) === value;
 }
 
 export function mapMediaDataUriSegments(
@@ -56,21 +105,6 @@ export function mapMediaDataUriSegments(
   return matched ? output + replaceText(value.slice(offset)) : replaceText(value);
 }
 
-const SECRET_ASSIGNMENT_RE =
-  /\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASS|API[_-]?KEY|PRIVATE[_-]?KEY|AUTH|COOKIE)[A-Z0-9_]*)\s*=\s*([^\s"'`]+)/gi;
-const PRIVATE_KEY_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
-const BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi;
-const KNOWN_TOKEN_RE =
-  /\b(?:sk-(?:lf|ant|proj|live|test)[A-Za-z0-9_-]*|pk-lf-[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9_]{20,}|npm_[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b/g;
-const ABSOLUTE_PATH_RE =
-  /(?:\/Users\/[^/\s]+|\/home\/[^/\s]+|\/private\/tmp|\/tmp|[A-Za-z]:\\Users\\[^\\\s]+)(?:[^\s"'`]*)/g;
-const SENSITIVE_FIELD_RE =
-  /^(authorization|cookie|setcookie|xapikey|apikey|token|accesstoken|refreshtoken|secret|secretkey|password|passwd|privatekey)$/;
-
-export function hashPath(path: string): string {
-  return `[PATH_HASH:${createHash("sha256").update(path).digest("hex").slice(0, 12)}]`;
-}
-
 function truncate(value: string, maxStringLength: number): string {
   return value.length > maxStringLength ? `${value.slice(0, maxStringLength)}... [truncated]` : value;
 }
@@ -80,15 +114,7 @@ export function redactString(value: string, options: Partial<RedactOptions> = {}
     return value;
   }
   const merged = { ...defaultOptions(), ...options };
-  const redactText = (text: string) => truncate(text, merged.maxStringLength)
-    .replace(PRIVATE_KEY_RE, REDACTED)
-    .replace(BEARER_RE, REDACTED)
-    .replace(KNOWN_TOKEN_RE, REDACTED)
-    .replace(SECRET_ASSIGNMENT_RE, (_match, key: string) => `${key}=${REDACTED}`)
-    .replace(ABSOLUTE_PATH_RE, (path: string) => {
-      const envSuffix = path.match(/([/\\]\.env(?:\.[A-Za-z0-9_-]+)?)$/)?.[1];
-      return `${hashPath(envSuffix ? path.slice(0, -envSuffix.length) : path)}${envSuffix ?? ""}`;
-    });
+  const redactText = (text: string) => truncate(redactSensitiveText(text), merged.maxStringLength);
 
   return mapMediaDataUriSegments(
     value,
