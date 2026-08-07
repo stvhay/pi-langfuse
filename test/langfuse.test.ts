@@ -7,6 +7,7 @@ import {
   __setRuntimeForTest,
   ensureOtelContextManager,
   forceShutdownRuntime,
+  getLastRuntimeError,
   getRuntime,
   sendScore,
 } from "../src/langfuse.ts";
@@ -394,6 +395,56 @@ test("failed score ingestion keeps the batch queued", async () => {
   }
 });
 
+test("split score retries preserve envelope IDs after a partial HTTP failure", async () => {
+  const requestBatches: Array<Array<{ id: string }>> = [];
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  const previousConfig = state.config;
+  const runtime = createTestRuntime({
+    pendingScores: Array.from({ length: 100 }, (_, index) => ({
+      name: `score-${index}-${"x".repeat(40_000)}`,
+      value: index,
+      traceId: "trace-1",
+    })),
+    runtimeConfig: {
+      publicKey: "pk-test",
+      secretKey: "sk-test",
+      host: "https://example.com",
+    },
+  });
+  globalThis.fetch = (async (_input, init) => {
+    const body = JSON.parse(String(init?.body)) as { batch: Array<{ id: string }> };
+    requestBatches.push(body.batch);
+    if (requestBatches.length === 2) {
+      return new Response("temporary failure", { status: 503 });
+    }
+    return new Response(JSON.stringify({ errors: [] }), { status: 207 });
+  }) as typeof fetch;
+  console.warn = () => {};
+
+  try {
+    state.config = { ...runtime.runtimeConfig! };
+    __setRuntimeForTest(runtime, 5_000);
+    await forceShutdownRuntime();
+    assert.equal(runtime.pendingScores?.length, 100);
+
+    __setRuntimeForTest(runtime, 5_000);
+    await forceShutdownRuntime();
+
+    assert.equal(requestBatches.length, 4);
+    assert.deepEqual(
+      requestBatches.slice(0, 2).flat().map((event) => event.id),
+      requestBatches.slice(2).flat().map((event) => event.id),
+    );
+    assert.deepEqual(runtime.pendingScores, []);
+  } finally {
+    await disposeTestRuntime(runtime);
+    state.config = previousConfig;
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
+});
+
 test("shutdown aborts an active score request and retries with a stable score ID", async () => {
   let calls = 0;
   let firstRequestAborted = false;
@@ -733,6 +784,200 @@ test("REST fallback checks visibility and ingests the trace through abortable HT
   } finally {
     __setRuntimeForTest(null);
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("REST fallback aborts a stalled visibility check before the shutdown deadline", async () => {
+  let ingestionRequests = 0;
+  const timestamp = new Date().toISOString();
+  const runtime = createTestRuntime({
+    runtimeConfig: {
+      publicKey: "pk-test",
+      secretKey: "sk-test",
+      host: "https://example.com",
+    },
+    restFallback: {
+      trace: {
+        id: "fallback-trace",
+        timestamp,
+        name: "pi-agent",
+      },
+      observations: [],
+      observationById: new Map(),
+      attempted: false,
+    },
+  });
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  globalThis.fetch = ((_input, init) => {
+    if ((init?.method ?? "GET") === "GET") {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      });
+    }
+    ingestionRequests += 1;
+    return Promise.resolve(new Response(JSON.stringify({ errors: [] }), { status: 207 }));
+  }) as typeof fetch;
+
+  try {
+    __setRuntimeForTest(runtime, 200);
+    await forceShutdownRuntime();
+
+    assert.equal(ingestionRequests, 1);
+  } finally {
+    __setRuntimeForTest(null);
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
+});
+
+test("REST fallback splits payloads above 4.5 MB into ordered byte-safe requests", async () => {
+  const attemptedBodies: string[] = [];
+  const acceptedBodies: string[] = [];
+  const timestamp = new Date().toISOString();
+  const runtime = createTestRuntime({
+    runtimeConfig: {
+      publicKey: "pk-test",
+      secretKey: "sk-test",
+      host: "https://example.com",
+    },
+    restFallback: {
+      trace: {
+        id: "fallback-trace",
+        timestamp,
+        name: "pi-agent",
+      },
+      observations: Array.from({ length: 4 }, (_, index) => ({
+        id: `observation-${index + 1}`,
+        traceId: "fallback-trace",
+        type: "SPAN",
+        name: `span-${index + 1}`,
+        startTime: timestamp,
+        output: "🙂".repeat(300_000),
+      })),
+      observationById: new Map(),
+      attempted: false,
+    },
+  });
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  globalThis.fetch = (async (_input, init) => {
+    if ((init?.method ?? "GET") === "GET") {
+      return new Response(null, { status: 404 });
+    }
+    const body = String(init?.body);
+    attemptedBodies.push(body);
+    if (Buffer.byteLength(body) > 3_500_000) {
+      return new Response("Body too large", { status: 413 });
+    }
+    return new Promise<Response>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        acceptedBodies.push(body);
+        resolve(new Response(JSON.stringify({ successes: [], errors: [] }), {
+          status: 207,
+          headers: { "Content-Type": "application/json" },
+        }));
+      }, 350);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(timeout);
+        reject(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+    });
+  }) as typeof fetch;
+
+  try {
+    __setRuntimeForTest(runtime);
+    await forceShutdownRuntime();
+
+    const attemptedBatches = attemptedBodies.map((body) => JSON.parse(body).batch as Array<{ body: { id: string } }>);
+    const unsplitBody = JSON.stringify({ batch: attemptedBatches.flat() });
+    assert.ok(Buffer.byteLength(unsplitBody) > 4_500_000);
+    assert.equal(attemptedBodies.length, 2);
+    assert.equal(acceptedBodies.length, 2);
+    assert.ok(attemptedBodies.every((body) => Buffer.byteLength(body) <= 3_000_000));
+    assert.deepEqual(
+      acceptedBodies.flatMap((body) => (
+        JSON.parse(body).batch as Array<{ body: { id: string } }>
+      )).map((event) => event.body.id),
+      ["fallback-trace", "observation-1", "observation-2", "observation-3", "observation-4"],
+    );
+  } finally {
+    __setRuntimeForTest(null);
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
+});
+
+test("REST fallback reports an oversized event and still sends later events", async () => {
+  const requestBodies: string[] = [];
+  const timestamp = new Date().toISOString();
+  const runtime = createTestRuntime({
+    runtimeConfig: {
+      publicKey: "pk-test",
+      secretKey: "sk-test",
+      host: "https://example.com",
+    },
+    restFallback: {
+      trace: {
+        id: "fallback-trace",
+        timestamp,
+        name: "pi-agent",
+      },
+      observations: [
+        {
+          id: "oversized-observation",
+          traceId: "fallback-trace",
+          type: "SPAN",
+          name: "oversized",
+          startTime: timestamp,
+          output: "x".repeat(3_000_000),
+        },
+        {
+          id: "later-observation",
+          traceId: "fallback-trace",
+          type: "SPAN",
+          name: "later",
+          startTime: timestamp,
+          output: "small",
+        },
+      ],
+      observationById: new Map(),
+      attempted: false,
+    },
+  });
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  globalThis.fetch = (async (_input, init) => {
+    if ((init?.method ?? "GET") === "GET") {
+      return new Response(null, { status: 404 });
+    }
+    requestBodies.push(String(init?.body));
+    return new Response(JSON.stringify({ successes: [], errors: [] }), {
+      status: 207,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    __setRuntimeForTest(runtime, 5_000);
+    await forceShutdownRuntime();
+
+    const eventIds = requestBodies.flatMap((body) => (
+      JSON.parse(body).batch as Array<{ body: { id: string } }>
+    ).map((event) => event.body.id));
+    assert.deepEqual(eventIds, ["fallback-trace", "later-observation"]);
+    assert.ok(requestBodies.every((body) => Buffer.byteLength(body) <= 3_000_000));
+    assert.equal(getLastRuntimeError()?.scope, "REST fallback ingestion");
+    assert.match(getLastRuntimeError()?.message ?? "", /batch index 1.*exceeds.*3,000,000 byte/i);
+  } finally {
+    __setRuntimeForTest(null);
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
   }
 });
 
