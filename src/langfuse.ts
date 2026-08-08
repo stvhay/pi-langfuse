@@ -396,7 +396,9 @@ function applyObservationUpdate(record: RestFallbackObservation, body: Record<st
       prepareRestFallbackValue(body.metadata) as Record<string, unknown>,
     );
   }
-  if (typeof body.model === "string") record.model = body.model;
+  if (typeof body.model === "string") {
+    record.model = prepareRestFallbackValue(body.model) as string;
+  }
   if (body.modelParameters && typeof body.modelParameters === "object") {
     record.modelParameters = prepareRestFallbackValue(body.modelParameters) as Record<string, string | number>;
   }
@@ -584,6 +586,7 @@ async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal,
     observation.input = prepareRestFallbackValue(observation.input);
     observation.output = prepareRestFallbackValue(observation.output);
     observation.metadata = prepareRestFallbackValue(observation.metadata) as Record<string, unknown> | undefined;
+    observation.model = prepareRestFallbackValue(observation.model) as string | undefined;
     observation.modelParameters = prepareRestFallbackValue(observation.modelParameters) as Record<string, string | number> | undefined;
     observation.statusMessage = prepareRestFallbackValue(observation.statusMessage) as string | undefined;
   }
