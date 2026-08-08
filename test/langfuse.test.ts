@@ -190,17 +190,19 @@ test("runtime keeps raw media only on the transient OTel path", async () => {
     );
     const observation = testRuntime.startObservation(
       "media-generation",
-      { input },
+      { input, model: TEST_MEDIA },
       { asType: "generation" },
     );
 
     const otelInput = String((observation as any).otelSpan.attributes["langfuse.observation.input"]);
-    const fallbackInput = JSON.stringify((testRuntime.restFallback as any).observations[0].input);
+    const fallbackObservation = (testRuntime.restFallback as any).observations[0];
+    const fallbackInput = JSON.stringify(fallbackObservation.input);
     assert.ok(otelInput.includes(TEST_MEDIA));
     assert.match(otelInput, /\[malformed media data URI\]/);
     assert.doesNotMatch(otelInput, /charset=utf-8/);
     assert.match(fallbackInput, /\[media data URI omitted\]/);
     assert.match(fallbackInput, /\[malformed media data URI\]/);
+    assert.equal(fallbackObservation.model, "[media data URI omitted]");
     assert.doesNotMatch(fallbackInput, /data:|base64|aGVsbG8=|charset=utf-8/);
     assert.doesNotMatch(fallbackInput, /@@@langfuseMedia/);
   } finally {
@@ -239,7 +241,14 @@ test("REST fallback sends omission markers instead of raw or synthetic media ref
           pathType: PATH_TYPE_MEDIA,
         },
       },
-      observations: [],
+      observations: [{
+        id: "fallback-media-generation",
+        traceId: "fallback-media-trace",
+        type: "GENERATION",
+        name: "generation",
+        startTime: new Date().toISOString(),
+        model: TEST_MEDIA,
+      }],
       observationById: new Map(),
       attempted: false,
     },
