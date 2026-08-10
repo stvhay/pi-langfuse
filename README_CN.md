@@ -112,6 +112,25 @@ export LANGFUSE_CAPTURE_CWD=false
 
 所有被采集的负载在上传前仍会脱敏。扩展会隐藏常见 API key、Bearer token、密码、Cookie、私钥、Langfuse key、GitHub/npm/AWS 风格 token，并对本地绝对路径做 hash。
 
+### 负载上限
+
+上传前会对负载整形：截断普通字符串，并裁剪嵌套过深或过宽的结构。无需重新构建即可覆盖这些默认值：
+
+```bash
+export PI_LANGFUSE_MAX_STRING_LENGTH=12000       # 每个普通字符串（提示词、system prompt、输出）
+export PI_LANGFUSE_MAX_TOOL_PAYLOAD_LENGTH=24000 # 每个工具输入/输出字符串
+export PI_LANGFUSE_MAX_DEPTH=6                    # 最大嵌套深度
+export PI_LANGFUSE_MAX_ARRAY_ITEMS=50             # 每个数组保留的最大元素数
+export PI_LANGFUSE_MAX_OBJECT_KEYS=80             # 每个对象保留的最大键数
+export PI_LANGFUSE_MAX_PAYLOAD_NODES=2000         # 每个负载访问的最大节点总数
+```
+
+普通字符串仍受 12,000 字符的有限默认上限约束。只有启用输入采集的 generation 输入中，完整且可由 SDK 提取的 base64 Data URI（媒体类型为不带参数的安全 RFC token/token；包括整段字符串和嵌入文本的形式）才会绕过此字符串上限，以便 Langfuse OTel SDK 提取并上传媒体。周围文本仍会脱敏和截断；带参数、媒体类型不安全、格式错误或被截断破坏的候选内容会变成有界标记。不另设媒体大小上限。
+
+元数据、模型参数、错误、输出和未采集的输入都不会保留 base64 Data URI。REST 兜底路径尚未上传媒体，因此只保存并发送省略标记，不发送原始数据，也不生成虚假的媒体引用。
+
+将任一上限设为 `0`、`off`、`none` 或 `unlimited` 可显式禁用该上限。未设置或无效值会回退到上述默认值；`PI_LANGFUSE_MAX_STRING_LENGTH=off` 仍受支持。
+
 ### 方式 3：持久化 `config.json`
 
 创建或更新 `~/.pi/agent/pi-langfuse/config.json`：
