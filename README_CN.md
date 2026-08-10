@@ -112,6 +112,8 @@ export LANGFUSE_CAPTURE_CWD=false
 
 所有被采集的负载在上传前仍会脱敏。扩展会隐藏常见 API key、Bearer token、密码、Cookie、私钥、Langfuse key、GitHub/npm/AWS 风格 token，并对本地绝对路径做 hash。
 
+REST 摄取请求（分数和自托管回退追踪）会按顺序拆分，并将 UTF-8 请求体固定限制在 3,000,000 字节以内，低于 Langfuse 文档规定的 3.5 MB 批次上限。超过该上限的单个事件会被跳过并明确报告，后续可发送事件仍会继续处理。
+
 ### 方式 3：持久化 `config.json`
 
 创建或更新 `~/.pi/agent/pi-langfuse/config.json`：

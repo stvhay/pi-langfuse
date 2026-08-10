@@ -133,6 +133,11 @@ defaults shown above. To capture a very large system prompt or big tool
 payloads in full, raise or disable the relevant limit (e.g.
 `PI_LANGFUSE_MAX_STRING_LENGTH=off`).
 
+REST ingestion requests (scores and self-hosted fallback traces) are split in
+order at a fixed 3,000,000-byte UTF-8 body ceiling, below Langfuse's documented
+3.5 MB batch limit. An individual event above that ceiling is skipped and
+reported explicitly while later sendable events continue.
+
 ### Method 3: Persistent `config.json`
 
 Create or update `~/.pi/agent/pi-langfuse/config.json`:

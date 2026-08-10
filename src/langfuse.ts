@@ -69,8 +69,12 @@ const DEFAULT_SCORE_FLUSH_AT = 10;
 const DEFAULT_SCORE_FLUSH_INTERVAL_MS = 1_000;
 const MAX_SCORE_QUEUE_SIZE = 100_000;
 const MAX_SCORE_BATCH_SIZE = 100;
+// Legacy POST /api/public/ingestion batches are limited to 3.5 MB.
+const MAX_INGESTION_REQUEST_BYTES = 3_000_000;
+const EMPTY_INGESTION_BODY_BYTES = Buffer.byteLength('{"batch":[]}');
 
 let shutdownStepTimeoutMs = DEFAULT_SHUTDOWN_STEP_TIMEOUT_MS;
+const scoreEventIds = new WeakMap<PendingScore, string>();
 
 function nowIso() {
   return new Date().toISOString();
@@ -225,23 +229,72 @@ async function ingestBatch(rt: LangfuseRuntime, batch: unknown[], signal: AbortS
     throw new Error("Langfuse runtime config is unavailable");
   }
 
-  const response = await fetch(`${config.host.replace(/\/$/, "")}/api/public/ingestion`, {
-    method: "POST",
-    headers: ingestionHeaders(rt),
-    body: JSON.stringify({ batch }),
-    signal,
-  });
-  if (!response.ok) {
-    throw new Error(`Langfuse ingestion failed with HTTP ${response.status}`);
+  const url = `${config.host.replace(/\/$/, "")}/api/public/ingestion`;
+  const errors: unknown[] = [];
+  let serializedEvents: string[] = [];
+  let bodyBytes = EMPTY_INGESTION_BODY_BYTES;
+
+  async function flush() {
+    if (serializedEvents.length === 0) {
+      return;
+    }
+
+    const response = await fetch(url, {
+      method: "POST",
+      headers: ingestionHeaders(rt),
+      body: `{"batch":[${serializedEvents.join(",")}]}`,
+      signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Langfuse ingestion failed with HTTP ${response.status}`);
+    }
+
+    const text = await response.text();
+    if (text) {
+      const responseBody = JSON.parse(text) as { errors?: unknown[] };
+      if (Array.isArray(responseBody.errors)) {
+        errors.push(...responseBody.errors);
+      }
+    }
+    serializedEvents = [];
+    bodyBytes = EMPTY_INGESTION_BODY_BYTES;
   }
 
-  const text = await response.text();
-  if (!text) {
-    return [];
+  for (const [index, event] of batch.entries()) {
+    const serialized = JSON.stringify(event) ?? "null";
+    const eventBytes = Buffer.byteLength(serialized);
+    if (EMPTY_INGESTION_BODY_BYTES + eventBytes > MAX_INGESTION_REQUEST_BYTES) {
+      const eventId = event && typeof event === "object" && typeof (event as { id?: unknown }).id === "string"
+        ? (event as { id: string }).id
+        : `batch[${index}]`;
+      errors.push({
+        id: eventId,
+        status: 413,
+        message: `Langfuse ingestion event at batch index ${index} exceeds the ${MAX_INGESTION_REQUEST_BYTES.toLocaleString("en-US")} byte request ceiling (${eventBytes.toLocaleString("en-US")} event bytes)`,
+      });
+      continue;
+    }
+
+    const separatorBytes = serializedEvents.length > 0 ? 1 : 0;
+    if (bodyBytes + separatorBytes + eventBytes > MAX_INGESTION_REQUEST_BYTES) {
+      await flush();
+    }
+    bodyBytes += (serializedEvents.length > 0 ? 1 : 0) + eventBytes;
+    serializedEvents.push(serialized);
   }
 
-  const responseBody = JSON.parse(text) as { errors?: unknown[] };
-  return Array.isArray(responseBody.errors) ? responseBody.errors : [];
+  await flush();
+  return errors;
+}
+
+function scoreEventId(score: PendingScore): string {
+  const existing = scoreEventIds.get(score);
+  if (existing) {
+    return existing;
+  }
+  const id = randomUUID();
+  scoreEventIds.set(score, id);
+  return id;
 }
 
 async function flushPendingScores(rt: LangfuseRuntime, signal: AbortSignal): Promise<void> {
@@ -260,7 +313,7 @@ async function flushPendingScores(rt: LangfuseRuntime, signal: AbortSignal): Pro
         rt,
         scores.map((score) => ({
           type: "score-create",
-          id: randomUUID(),
+          id: scoreEventId(score),
           timestamp: nowIso(),
           body: score,
         })),
@@ -548,21 +601,33 @@ async function waitForTraceVisibility(
   store: RestFallbackStore,
   traceId: string,
   signal: AbortSignal,
+  timeoutMs = OTEL_VISIBILITY_TIMEOUT_MS,
 ): Promise<TraceVisibility> {
-  const deadline = Date.now() + OTEL_VISIBILITY_TIMEOUT_MS;
+  if (timeoutMs <= 0) {
+    return "missing";
+  }
 
-  while (true) {
-    const visibility = await getTraceVisibility(rt, store, traceId, signal);
-    if (visibility !== "missing") {
-      return visibility;
+  const deadline = Date.now() + timeoutMs;
+  const visibilitySignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  try {
+    while (true) {
+      const visibility = await getTraceVisibility(rt, store, traceId, visibilitySignal);
+      if (visibility !== "missing") {
+        return visibility;
+      }
+
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        return "missing";
+      }
+
+      await delay(Math.min(OTEL_VISIBILITY_POLL_INTERVAL_MS, remainingMs), visibilitySignal);
     }
-
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
-      return "missing";
+  } catch (error) {
+    if (signal.aborted) {
+      throw error;
     }
-
-    await delay(Math.min(OTEL_VISIBILITY_POLL_INTERVAL_MS, remainingMs), signal);
+    return "missing";
   }
 }
 
@@ -570,14 +635,16 @@ function eventTimestamp(record: { endTime?: string; startTime?: string; timestam
   return record.endTime ?? record.startTime ?? record.timestamp ?? nowIso();
 }
 
-async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal) {
+async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal, deadline: number) {
   const store = rt.restFallback as RestFallbackStore | undefined;
   if (!store?.trace || store.attempted) {
     return;
   }
   store.attempted = true;
 
-  const visibility = await waitForTraceVisibility(rt, store, store.trace.id, signal);
+  const remainingMs = Math.max(0, deadline - Date.now());
+  const visibilityTimeoutMs = Math.min(OTEL_VISIBILITY_TIMEOUT_MS, Math.floor(remainingMs / 2));
+  const visibility = await waitForTraceVisibility(rt, store, store.trace.id, signal, visibilityTimeoutMs);
   if (visibility === "visible") {
     return;
   }
@@ -770,7 +837,7 @@ function doShutdownRuntime(): Promise<void> {
       await runShutdownStep("OTel tracer shutdown", () => rt.tracerProvider?.shutdown?.(), deadline);
       await runShutdownStep(
         "REST fallback ingestion",
-        () => fallbackToRestIngestion(rt, controller.signal),
+        () => fallbackToRestIngestion(rt, controller.signal, deadline),
         deadline,
         controller.signal,
       );
