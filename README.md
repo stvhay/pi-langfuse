@@ -119,7 +119,7 @@ very wide structures are trimmed. These caps keep traces small and protect the
 Langfuse ingestion pipeline. Override any of them (no rebuild needed):
 
 ```bash
-export PI_LANGFUSE_MAX_STRING_LENGTH=12000       # per-string chars (system prompt, inputs)
+export PI_LANGFUSE_MAX_STRING_LENGTH=12000       # per ordinary string (prompt, system prompt, output)
 export PI_LANGFUSE_MAX_TOOL_PAYLOAD_LENGTH=24000 # per tool input/output chars
 export PI_LANGFUSE_MAX_DEPTH=6                    # max nesting depth
 export PI_LANGFUSE_MAX_ARRAY_ITEMS=50            # max array elements kept
@@ -127,11 +127,23 @@ export PI_LANGFUSE_MAX_OBJECT_KEYS=80            # max object keys kept
 export PI_LANGFUSE_MAX_PAYLOAD_NODES=2000        # max total nodes per payload
 ```
 
+The finite 12,000-character default still applies to ordinary strings. Complete
+SDK-extractable base64 Data URIs with safe, unparameterized RFC token/token media
+types, whether whole strings or embedded in text, bypass only this cap and only
+in capture-enabled generation inputs so the Langfuse OTel SDK can extract and
+upload them. Surrounding text remains redacted and capped; parameterized, unsafe,
+malformed, or truncation-damaged candidates become bounded markers. No separate
+media size limit is added.
+
+Metadata, model parameters, errors, outputs, and uncaptured inputs never preserve
+base64 Data URIs. The REST fallback stores and sends omission markers instead of
+raw data or synthetic media references because that path has not uploaded the
+media.
+
 Set any limit to `0`, `off`, `none`, or `unlimited` to disable that cap
-entirely (captures the full value). Unset or invalid values fall back to the
-defaults shown above. To capture a very large system prompt or big tool
-payloads in full, raise or disable the relevant limit (e.g.
-`PI_LANGFUSE_MAX_STRING_LENGTH=off`).
+entirely (captures the full ordinary value). Unset or invalid values fall back
+to the defaults shown above. Explicit `PI_LANGFUSE_MAX_STRING_LENGTH=off`
+remains supported.
 
 REST ingestion requests (scores and self-hosted fallback traces) are split in
 order at a fixed 3,000,000-byte UTF-8 body ceiling, below Langfuse's documented
