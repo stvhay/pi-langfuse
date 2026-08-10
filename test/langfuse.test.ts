@@ -13,12 +13,19 @@ import {
 } from "../src/langfuse.ts";
 import { state } from "../src/state.ts";
 import type { LangfuseRuntime } from "../src/types.js";
+import { shapePayload } from "../src/utils.ts";
 
 import { BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import * as tracing from "@langfuse/tracing";
 import { context } from "@opentelemetry/api";
 import { AsyncHooksContextManager } from "@opentelemetry/context-async-hooks";
+
+const TEST_MEDIA = "data:image/png;base64,aGVsbG8=";
+const PARAMETERIZED_MEDIA = "data:image/png;charset=utf-8;base64,aGVsbG8=";
+const SECRET_TYPE_MEDIA = "data:image/AKIA1234567890ABCDEF;base64,aGVsbG8=";
+const PATH_TYPE_MEDIA = "data:image//Users/alice;base64,aGVsbG8=";
+const TEST_MEDIA_REFERENCE = "@@@langfuseMedia:type=image/png|id=LPJNul-wow4m6Dsqxbninh|source=base64_data_uri@@@";
 
 function never(): Promise<void> {
   return new Promise(() => {});
@@ -114,6 +121,166 @@ test("registers OTel context propagation for Langfuse trace attributes", async (
   } finally {
     tracing.setLangfuseTracerProvider(previousProvider);
     await tracerProvider.shutdown();
+  }
+});
+
+test("Langfuse OTel extracts whole and embedded media after finite shaping", async () => {
+  const exportedSpans: Array<{ attributes: Record<string, unknown> }> = [];
+  const exporter = {
+    export(spans: Array<{ attributes: Record<string, unknown> }>, callback: (result: { code: number }) => void) {
+      exportedSpans.push(...spans);
+      callback({ code: 0 });
+    },
+    shutdown: async () => {},
+    forceFlush: async () => {},
+  };
+  const spanProcessor = new LangfuseSpanProcessor({
+    publicKey: "pk_test",
+    secretKey: "sk_test",
+    baseUrl: "http://localhost",
+    exporter,
+  });
+  (spanProcessor as any).apiClient.media.getUploadUrl = async () => ({ mediaId: "already-uploaded" });
+  const tracerProvider = new BasicTracerProvider({ spanProcessors: [spanProcessor] });
+  const previousProvider = tracing.getLangfuseTracerProvider();
+
+  try {
+    tracing.setLangfuseTracerProvider(tracerProvider);
+    const input = shapePayload(
+      {
+        image: TEST_MEDIA,
+        embedded: `prefix ${TEST_MEDIA} suffix`,
+        parameterized: PARAMETERIZED_MEDIA,
+        secretType: SECRET_TYPE_MEDIA,
+        pathType: PATH_TYPE_MEDIA,
+      },
+      { maxString: 16, preserveMedia: true },
+    );
+    const observation = tracing.startObservation("media-generation", { input }, { asType: "generation" });
+    observation.end();
+    await tracerProvider.forceFlush();
+
+    const persisted = JSON.stringify(exportedSpans[0]?.attributes);
+    assert.equal(persisted.split(TEST_MEDIA_REFERENCE).length, 3);
+    assert.equal(persisted.match(/\[malformed media data URI\]/g)?.length, 3);
+    assert.doesNotMatch(persisted, /data:|;base64,|aGVsbG8=|AKIA1234567890ABCDEF|\/Users\/alice/);
+  } finally {
+    tracing.setLangfuseTracerProvider(previousProvider);
+    await tracerProvider.shutdown();
+  }
+});
+
+test("runtime keeps raw media only on the transient OTel path", async () => {
+  const previousConfig = state.config;
+  let testRuntime: LangfuseRuntime | undefined;
+
+  try {
+    state.config = {
+      publicKey: "pk_test",
+      secretKey: "sk_test",
+      host: "http://127.0.0.1:1",
+    };
+    testRuntime = await getRuntime();
+    const input = shapePayload(
+      {
+        image: TEST_MEDIA,
+        embedded: `prefix ${TEST_MEDIA} suffix`,
+        parameterized: PARAMETERIZED_MEDIA,
+      },
+      { maxString: 16, preserveMedia: true },
+    );
+    const observation = testRuntime.startObservation(
+      "media-generation",
+      { input, model: TEST_MEDIA },
+      { asType: "generation" },
+    );
+
+    const otelInput = String((observation as any).otelSpan.attributes["langfuse.observation.input"]);
+    const fallbackObservation = (testRuntime.restFallback as any).observations[0];
+    const fallbackInput = JSON.stringify(fallbackObservation.input);
+    assert.ok(otelInput.includes(TEST_MEDIA));
+    assert.match(otelInput, /\[malformed media data URI\]/);
+    assert.doesNotMatch(otelInput, /charset=utf-8/);
+    assert.match(fallbackInput, /\[media data URI omitted\]/);
+    assert.match(fallbackInput, /\[malformed media data URI\]/);
+    assert.equal(fallbackObservation.model, "[media data URI omitted]");
+    assert.doesNotMatch(fallbackInput, /data:|base64|aGVsbG8=|charset=utf-8/);
+    assert.doesNotMatch(fallbackInput, /@@@langfuseMedia/);
+  } finally {
+    __setRuntimeForTest(null);
+    testRuntime?.clearTracerProvider?.();
+    state.config = previousConfig;
+  }
+});
+
+test("REST fallback sends omission markers instead of raw or synthetic media references", async () => {
+  const requests: Array<{ method: string; url: string; body?: string }> = [];
+  const runtime = {
+    startObservation: (() => {
+      throw new Error("not used");
+    }) as LangfuseRuntime["startObservation"],
+    propagateAttributes: (() => {
+      throw new Error("not used");
+    }) as LangfuseRuntime["propagateAttributes"],
+    scoreClient: {},
+    runtimeConfig: {
+      publicKey: "pk-test",
+      secretKey: "sk-test",
+      host: "https://example.com",
+    },
+    restFallback: {
+      trace: {
+        id: "fallback-media-trace",
+        timestamp: new Date().toISOString(),
+        name: "pi-agent",
+        input: {
+          image: TEST_MEDIA,
+          embedded: `prefix ${TEST_MEDIA} suffix`,
+          serialized: `{"image":"${TEST_MEDIA}"}`,
+          parameterized: PARAMETERIZED_MEDIA,
+          secretType: SECRET_TYPE_MEDIA,
+          pathType: PATH_TYPE_MEDIA,
+        },
+      },
+      observations: [{
+        id: "fallback-media-generation",
+        traceId: "fallback-media-trace",
+        type: "GENERATION",
+        name: "generation",
+        startTime: new Date().toISOString(),
+        model: TEST_MEDIA,
+      }],
+      observationById: new Map(),
+      attempted: false,
+    },
+  } satisfies LangfuseRuntime;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const method = init?.method ?? "GET";
+    const url = String(input);
+    requests.push({ method, url, body: typeof init?.body === "string" ? init.body : undefined });
+    if (method === "GET") {
+      return new Response(null, { status: url.includes("?limit=1") ? 200 : 404 });
+    }
+    return new Response(JSON.stringify({ successes: [], errors: [] }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    __setRuntimeForTest(runtime, 2_000);
+    await forceShutdownRuntime();
+
+    const ingestion = requests.find((request) => request.method === "POST")?.body ?? "";
+    assert.match(ingestion, /\[media data URI omitted\]/);
+    assert.match(ingestion, /\[malformed media data URI\]/);
+    assert.doesNotMatch(ingestion, /data:|base64|aGVsbG8=|AKIA1234567890ABCDEF|\/Users\/alice/);
+    assert.doesNotMatch(ingestion, /@@@langfuseMedia/);
+    assert.doesNotMatch(
+      JSON.stringify(runtime.restFallback),
+      /data:|base64|aGVsbG8=|AKIA1234567890ABCDEF|\/Users\/alice/,
+    );
+  } finally {
+    __setRuntimeForTest(null);
+    globalThis.fetch = originalFetch;
   }
 });
 

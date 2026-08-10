@@ -116,13 +116,14 @@ function redactMetadata(metadata: Record<string, unknown> | undefined, policy: C
 export function applyCapturePolicy(
   payload: RawTelemetryPayload,
   policy: CapturePolicy = createCapturePolicy(),
+  options: { preserveInputMedia?: boolean } = {},
 ): CapturedTelemetryPayload {
   const captured: CapturedTelemetryPayload = {
     metadata: redactMetadata(payload.metadata, policy),
   };
 
   if (policy.captureInputs && "input" in payload) {
-    captured.input = redactValue(payload.input);
+    captured.input = redactValue(payload.input, { preserveMedia: options.preserveInputMedia });
   }
   if (policy.captureOutputs && "output" in payload) {
     captured.output = redactValue(payload.output);

@@ -1,6 +1,6 @@
 import { getLimits } from "./limits.js";
 import { createCapturePolicy, type CapturePolicy } from "./capture-policy.js";
-import { redactValue } from "./redaction.js";
+import { mapMediaDataUriSegments, redactString, redactValue } from "./redaction.js";
 import { state } from "./state.js";
 
 export function getCapturePolicy(): CapturePolicy {
@@ -38,6 +38,7 @@ export function shapePayload(
     maxObjectKeys?: number;
     redact?: boolean;
     parseJson?: boolean;
+    preserveMedia?: boolean;
   } = {},
 ): unknown {
   const limits = getLimits();
@@ -60,13 +61,27 @@ export function shapePayload(
     }
 
     if (typeof item === "string") {
-      const truncated = truncate(item, maxString);
-      if (options.parseJson === false) {
-        return truncated;
+      if (options.parseJson !== false && options.preserveMedia) {
+        const parsed = tryParseJson(item);
+        if (parsed !== item) {
+          return visit(parsed, remainingDepth - 1, seen);
+        }
       }
-      const parsed = tryParseJson(truncated);
-      if (parsed === truncated) {
-        return truncated;
+
+      const shaped = options.redact === false
+        ? options.preserveMedia
+          ? mapMediaDataUriSegments(item, (media) => media, (text) => truncate(text, maxString))
+          : truncate(item, maxString)
+        : redactString(item, {
+            maxStringLength: maxString,
+            preserveMedia: options.preserveMedia,
+          });
+      if (options.parseJson === false) {
+        return shaped;
+      }
+      const parsed = tryParseJson(shaped);
+      if (parsed === shaped) {
+        return shaped;
       }
       return visit(parsed, remainingDepth - 1, seen);
     }
@@ -144,6 +159,7 @@ export function shapePayload(
         maxStringLength: maxString,
         maxArrayItems,
         maxObjectKeys,
+        preserveMedia: options.preserveMedia,
       });
 }
 
@@ -352,7 +368,7 @@ export function extractModelParameters(payload: unknown): Record<string, string 
   ]) {
     const value = record[key];
     if (typeof value === "string" || typeof value === "number") {
-      params[key] = value;
+      params[key] = typeof value === "string" ? redactString(value) : value;
     }
   }
 
