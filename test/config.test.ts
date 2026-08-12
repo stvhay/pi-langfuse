@@ -28,6 +28,7 @@ test("env privacy flags override saved config capture policy", () => {
     captureInputs: true,
     captureOutputs: false,
     captureToolIo: false,
+    captureToolIoBytes: false,
     captureSystemPrompt: false,
     captureCwd: false,
   });

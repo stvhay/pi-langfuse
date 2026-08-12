@@ -106,11 +106,14 @@ Fine-grained flags override presets:
 export LANGFUSE_CAPTURE_INPUTS=true
 export LANGFUSE_CAPTURE_OUTPUTS=true
 export LANGFUSE_CAPTURE_TOOL_IO=false
+export LANGFUSE_CAPTURE_TOOL_IO_BYTES=false
 export LANGFUSE_CAPTURE_SYSTEM_PROMPT=false
 export LANGFUSE_CAPTURE_CWD=false
 ```
 
 All captured payloads are redacted before upload. The extension masks common API keys, bearer tokens, passwords, cookies, private keys, Langfuse keys, GitHub/npm/AWS-style tokens, and local absolute paths.
+
+`LANGFUSE_CAPTURE_TOOL_IO_BYTES` controls exact byte metadata separately from tool content. It follows each preset's tool-I/O setting by default: `full-debug` keeps existing counts, while presets that omit tool I/O also omit counts. Set it to `true` to export counts for bounded, shaped payloads without exporting tool content. Payload size can still reveal sensitive information, so enable this only when that side channel is acceptable.
 
 ### Payload limits
 
@@ -155,7 +158,8 @@ Fine-grained capture flags can also be persisted:
   "host": "https://cloud.langfuse.com",
   "capture": {
     "LANGFUSE_PRIVACY_PRESET": "metadata-only",
-    "LANGFUSE_CAPTURE_INPUTS": "true"
+    "LANGFUSE_CAPTURE_INPUTS": "true",
+    "LANGFUSE_CAPTURE_TOOL_IO_BYTES": "false"
   }
 }
 ```
