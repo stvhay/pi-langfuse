@@ -10,6 +10,7 @@ test("defaults to full-debug capture to preserve existing trace detail", () => {
     captureInputs: true,
     captureOutputs: true,
     captureToolIo: true,
+    captureToolIoBytes: true,
     captureSystemPrompt: true,
     captureCwd: true,
   });
@@ -48,8 +49,12 @@ test("fine-grained flags override privacy presets", () => {
   const policy = createCapturePolicy({
     LANGFUSE_PRIVACY_PRESET: "metadata-only",
     LANGFUSE_CAPTURE_INPUTS: "true",
+    LANGFUSE_CAPTURE_TOOL_IO_BYTES: "true",
     LANGFUSE_CAPTURE_CWD: "true",
   });
+
+  assert.equal(policy.captureToolIo, false);
+  assert.equal(policy.captureToolIoBytes, true);
 
   const captured = applyCapturePolicy(
     {

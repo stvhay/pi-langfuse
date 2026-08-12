@@ -106,11 +106,14 @@ export LANGFUSE_PRIVACY_PRESET="full-debug"
 export LANGFUSE_CAPTURE_INPUTS=true
 export LANGFUSE_CAPTURE_OUTPUTS=true
 export LANGFUSE_CAPTURE_TOOL_IO=false
+export LANGFUSE_CAPTURE_TOOL_IO_BYTES=false
 export LANGFUSE_CAPTURE_SYSTEM_PROMPT=false
 export LANGFUSE_CAPTURE_CWD=false
 ```
 
 所有被采集的负载在上传前仍会脱敏。扩展会隐藏常见 API key、Bearer token、密码、Cookie、私钥、Langfuse key、GitHub/npm/AWS 风格 token，并对本地绝对路径做 hash。
+
+`LANGFUSE_CAPTURE_TOOL_IO_BYTES` 独立控制精确字节元数据。默认值跟随各预设的工具 I/O 设置：`full-debug` 保留现有字节数，其他不采集工具 I/O 的预设也不采集字节数。设为 `true` 后，可以仅上报有界、已整形负载的字节数，而不上报工具内容。负载大小本身仍可能泄露敏感信息；仅在可以接受该侧信道时启用。
 
 ### 方式 3：持久化 `config.json`
 
@@ -134,7 +137,8 @@ export LANGFUSE_CAPTURE_CWD=false
   "host": "https://cloud.langfuse.com",
   "capture": {
     "LANGFUSE_PRIVACY_PRESET": "metadata-only",
-    "LANGFUSE_CAPTURE_INPUTS": "true"
+    "LANGFUSE_CAPTURE_INPUTS": "true",
+    "LANGFUSE_CAPTURE_TOOL_IO_BYTES": "false"
   }
 }
 ```

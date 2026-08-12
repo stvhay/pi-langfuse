@@ -199,9 +199,16 @@ Trace (name: "pi-agent")
 | `metadata.toolCallId` | 稳定的 Pi 工具调用标识符 |
 | `metadata.isError` | 工具是否失败 |
 | `metadata.durationMs` | 近似工具执行时长，单位为毫秒 |
-| `metadata.inputBytes` | 整形后工具输入负载的 UTF-8 字节数 |
-| `metadata.outputBytes` | 整形后工具输出负载的 UTF-8 字节数 |
+| `metadata.toolPayloadBytesVersion` | 字节元数据 schema 版本；当前为 `1` |
+| `metadata.inputCaptureState` | `captured`、`redacted`、`absent` 或 `unknown` |
+| `metadata.outputCaptureState` | `captured`、`redacted`、`absent` 或 `unknown` |
+| `metadata.inputBytesState` | `available`、`truncated`、`unknown`、`unavailable` 或 `absent` |
+| `metadata.outputBytesState` | `available`、`truncated`、`unknown`、`unavailable` 或 `absent` |
+| `metadata.inputBytes` | 可选；有界、已整形输入表示的 UTF-8 字节数 |
+| `metadata.outputBytes` | 可选；有界、已整形输出表示的 UTF-8 字节数 |
 | `level` | 失败的工具调用为 `ERROR`，否则为 `DEFAULT` |
+
+字节数描述采集策略替换内容之前生成的有界 JSON 表示，而不是无界原始负载。关闭字节元数据、负载缺失或无法序列化时，不会上报字节数。`captured` 表示保留了按现有规则整形并脱敏后的值，并不表示绕过密钥脱敏。
 
 ### 观察节点级别分数
 

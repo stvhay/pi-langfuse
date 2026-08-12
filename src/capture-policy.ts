@@ -4,6 +4,7 @@ export interface CapturePolicy {
   readonly captureInputs: boolean;
   readonly captureOutputs: boolean;
   readonly captureToolIo: boolean;
+  readonly captureToolIoBytes: boolean;
   readonly captureSystemPrompt: boolean;
   readonly captureCwd: boolean;
 }
@@ -34,6 +35,7 @@ const PRESETS: Record<PrivacyPreset, CapturePolicy> = {
     captureInputs: false,
     captureOutputs: false,
     captureToolIo: false,
+    captureToolIoBytes: false,
     captureSystemPrompt: false,
     captureCwd: false,
   },
@@ -41,6 +43,7 @@ const PRESETS: Record<PrivacyPreset, CapturePolicy> = {
     captureInputs: true,
     captureOutputs: false,
     captureToolIo: false,
+    captureToolIoBytes: false,
     captureSystemPrompt: false,
     captureCwd: false,
   },
@@ -48,6 +51,7 @@ const PRESETS: Record<PrivacyPreset, CapturePolicy> = {
     captureInputs: true,
     captureOutputs: true,
     captureToolIo: false,
+    captureToolIoBytes: false,
     captureSystemPrompt: false,
     captureCwd: false,
   },
@@ -55,6 +59,7 @@ const PRESETS: Record<PrivacyPreset, CapturePolicy> = {
     captureInputs: true,
     captureOutputs: true,
     captureToolIo: true,
+    captureToolIoBytes: true,
     captureSystemPrompt: true,
     captureCwd: true,
   },
@@ -64,6 +69,7 @@ const FLAG_TO_FIELD = {
   LANGFUSE_CAPTURE_INPUTS: "captureInputs",
   LANGFUSE_CAPTURE_OUTPUTS: "captureOutputs",
   LANGFUSE_CAPTURE_TOOL_IO: "captureToolIo",
+  LANGFUSE_CAPTURE_TOOL_IO_BYTES: "captureToolIoBytes",
   LANGFUSE_CAPTURE_SYSTEM_PROMPT: "captureSystemPrompt",
   LANGFUSE_CAPTURE_CWD: "captureCwd",
 } as const;
