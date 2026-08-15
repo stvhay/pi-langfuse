@@ -13,6 +13,10 @@
 	"type": "module",
 	"packageManager": "npm@11.12.1",
 	"main": "index.ts",
+	"exports": {
+		".": "./index.ts",
+		"./quality": "./src/quality.ts"
+	},
 	"files": [
 		"index.ts",
 		"src/",

@@ -199,9 +199,16 @@ Trace (name: "pi-agent")
 | `metadata.toolCallId` | Stable Pi tool call identifier |
 | `metadata.isError` | Whether the tool failed |
 | `metadata.durationMs` | Approximate tool runtime in milliseconds |
-| `metadata.inputBytes` | UTF-8 byte size of the shaped tool input payload |
-| `metadata.outputBytes` | UTF-8 byte size of the shaped tool output payload |
+| `metadata.toolPayloadBytesVersion` | Byte-metadata schema version; currently `1` |
+| `metadata.inputCaptureState` | `captured`, `redacted`, `absent`, or `unknown` |
+| `metadata.outputCaptureState` | `captured`, `redacted`, `absent`, or `unknown` |
+| `metadata.inputBytesState` | `available`, `truncated`, `unknown`, `unavailable`, or `absent` |
+| `metadata.outputBytesState` | `available`, `truncated`, `unknown`, `unavailable`, or `absent` |
+| `metadata.inputBytes` | Optional UTF-8 byte size of the bounded, shaped input representation |
+| `metadata.outputBytes` | Optional UTF-8 byte size of the bounded, shaped output representation |
 | `level` | `ERROR` for failed tool calls, otherwise `DEFAULT` |
+
+Byte counts describe the bounded JSON representation computed before capture-policy replacement, not the unbounded original. Counts are omitted when byte metadata is disabled, the payload is absent, or serialization is unknown. `captured` means the existing shaped and redacted value was retained; it never means secrets bypassed redaction.
 
 ### Observation-Level Scores
 

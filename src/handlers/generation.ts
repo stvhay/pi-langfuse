@@ -15,6 +15,7 @@ import {
 } from "../utils.js";
 import type { GenerationState, ObservationUpdate } from "../types.js";
 import { applyCapturePolicy } from "../capture-policy.js";
+import { redactString } from "../redaction.js";
 
 export function getOpenGeneration(): GenerationState | undefined {
   if (state.isTracingDisabled || !state.agentState) {
@@ -49,12 +50,15 @@ export async function startGeneration(event: Record<string, unknown>) {
       url: event.url,
       method: event.method,
     }) as Record<string, unknown>;
+    const capturePolicy = getCapturePolicy();
+    const preserveInputMedia = capturePolicy.captureInputs;
     const captured = applyCapturePolicy(
       {
-        input: shapePayload(payload),
+        input: shapePayload(payload, { preserveMedia: preserveInputMedia }),
         metadata,
       },
-      getCapturePolicy(),
+      capturePolicy,
+      { preserveInputMedia },
     );
 
     const parent = state.agentState.activeTurn ?? state.agentState.root;
@@ -105,7 +109,7 @@ export function updateGenerationMetadata(event: Record<string, unknown>) {
         generation.observation.update({ 
           metadata: generation.metadata,
           level: "ERROR",
-          statusMessage: String(event.error ?? metadata.statusMessage ?? "Provider request failed")
+          statusMessage: redactString(String(event.error ?? metadata.statusMessage ?? "Provider request failed"))
         }).end();
         generation.ended = true;
       } else {
@@ -128,7 +132,7 @@ export function updateGenerationMetadata(event: Record<string, unknown>) {
       generation.observation.update({ 
         metadata: generation.metadata,
         level: "ERROR",
-        statusMessage: String(event.error ?? metadata.statusMessage ?? "Provider request failed")
+        statusMessage: redactString(String(event.error ?? metadata.statusMessage ?? "Provider request failed"))
       }).end();
       generation.ended = true;
     } else {

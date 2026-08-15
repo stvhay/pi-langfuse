@@ -5,15 +5,46 @@ import {
   getToolCallId,
   getToolName,
   getToolInput,
-  shapePayload,
   extractTextContent,
   truncate,
-  estimatePayloadBytes,
+  prepareToolPayload,
+  type PreparedToolPayload,
   getCapturePolicy,
   getLimits,
 } from "../utils.js";
-import { applyCapturePolicy } from "../capture-policy.js";
+import { applyCapturePolicy, type CapturePolicy } from "../capture-policy.js";
 import { redactString } from "../redaction.js";
+
+const TOOL_PAYLOAD_BYTES_VERSION = 1;
+
+function payloadByteMetadata(
+  direction: "input" | "output",
+  payload: PreparedToolPayload,
+  policy: CapturePolicy,
+): Record<string, unknown> {
+  const absent = payload.bytesState === "absent";
+  const captureState = absent
+    ? "absent"
+    : payload.bytesState === "unknown" && policy.captureToolIo
+      ? "unknown"
+      : policy.captureToolIo
+        ? "captured"
+        : "redacted";
+  const bytesState = absent
+    ? "absent"
+    : policy.captureToolIoBytes || (policy.captureToolIo && payload.bytesState !== "available")
+      ? payload.bytesState
+      : "unavailable";
+
+  return {
+    toolPayloadBytesVersion: TOOL_PAYLOAD_BYTES_VERSION,
+    [`${direction}CaptureState`]: captureState,
+    [`${direction}BytesState`]: bytesState,
+    ...(policy.captureToolIoBytes && payload.bytes !== undefined
+      ? { [`${direction}Bytes`]: payload.bytes }
+      : {}),
+  };
+}
 
 export async function startToolObservation(event: Record<string, unknown>) {
   if (state.isTracingDisabled || !state.agentState?.root) {
@@ -27,16 +58,16 @@ export async function startToolObservation(event: Record<string, unknown>) {
 
   try {
     const toolName = getToolName(event);
-    const toolInput = getToolInput(event);
-    const shapedInput = shapePayload(toolInput, { maxString: getLimits().maxToolPayload });
+    const policy = getCapturePolicy();
+    const preparedInput = prepareToolPayload(getToolInput(event), getLimits().maxToolPayload);
+    const inputByteMetadata = payloadByteMetadata("input", preparedInput, policy);
     const captured = applyCapturePolicy(
       {
-        toolInput: shapedInput,
+        toolInput: preparedInput.value,
         metadata: { toolName, toolCallId },
       },
-      getCapturePolicy(),
+      policy,
     );
-    const inputBytes = estimatePayloadBytes(captured.toolInput, getLimits().maxToolPayload);
     const parent = state.agentState.activeTurn ?? state.agentState.root;
     const tool = await startChildObservation({
       parent,
@@ -44,7 +75,7 @@ export async function startToolObservation(event: Record<string, unknown>) {
       name: toolName,
       body: {
         input: captured.toolInput,
-        metadata: { ...(captured.metadata ?? {}), inputBytes },
+        metadata: { ...(captured.metadata ?? {}), ...inputByteMetadata },
       },
       asType: "tool",
     });
@@ -55,7 +86,7 @@ export async function startToolObservation(event: Record<string, unknown>) {
       toolName,
       ended: false,
       startedAt: Date.now(),
-      inputBytes,
+      inputByteMetadata,
     });
   } catch (e) {
     console.warn("📊 Langfuse: Failed to start tool observation", e);
@@ -83,35 +114,39 @@ export async function finishToolObservation(event: Record<string, unknown>) {
     event.output ??
     event.result ??
     event.error ??
-    event.content ??
-    event;
+    event.content;
 
   try {
-    const shapedOutput = shapePayload(output, { maxString: getLimits().maxToolPayload });
+    const policy = getCapturePolicy();
+    const preparedOutput = prepareToolPayload(output, getLimits().maxToolPayload);
+    const outputByteMetadata = payloadByteMetadata("output", preparedOutput, policy);
     const captured = applyCapturePolicy(
       {
-        toolOutput: shapedOutput,
+        toolOutput: preparedOutput.value,
         metadata: {
           toolName: activeTool.toolName,
           toolCallId,
           isError,
         },
       },
-      getCapturePolicy(),
+      policy,
     );
-    const outputBytes = estimatePayloadBytes(captured.toolOutput, getLimits().maxToolPayload);
     const durationMs = Math.max(0, Date.now() - activeTool.startedAt);
 
     activeTool.observation
       .update({
         output: captured.toolOutput,
         level: isError ? "ERROR" : "DEFAULT",
-        statusMessage: isError ? redactString(truncate(String(event.error ?? output), 1_000)) : undefined,
+        statusMessage: isError
+          ? policy.captureToolIo
+            ? redactString(truncate(String(event.error ?? output), 1_000))
+            : "Tool execution failed"
+          : undefined,
         metadata: {
           ...(captured.metadata ?? {}),
           durationMs,
-          inputBytes: activeTool.inputBytes,
-          outputBytes,
+          ...activeTool.inputByteMetadata,
+          ...outputByteMetadata,
         },
       })
       .end();

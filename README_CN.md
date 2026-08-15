@@ -106,6 +106,7 @@ export LANGFUSE_PRIVACY_PRESET="full-debug"
 export LANGFUSE_CAPTURE_INPUTS=true
 export LANGFUSE_CAPTURE_OUTPUTS=true
 export LANGFUSE_CAPTURE_TOOL_IO=false
+export LANGFUSE_CAPTURE_TOOL_IO_BYTES=false
 export LANGFUSE_CAPTURE_SYSTEM_PROMPT=false
 export LANGFUSE_CAPTURE_CWD=false
 export LANGFUSE_CAPTURE_SOURCE_METADATA=false
@@ -115,6 +116,27 @@ export LANGFUSE_CAPTURE_SOURCE_METADATA=false
 
 所有被采集的负载在上传前仍会脱敏。扩展会隐藏常见 API key、Bearer token、密码、Cookie、私钥、Langfuse key、GitHub/npm/AWS 风格 token，并对本地绝对路径做 hash。
 
+### 负载上限
+
+上传前会对负载整形：截断普通字符串，并裁剪嵌套过深或过宽的结构。无需重新构建即可覆盖这些默认值：
+
+```bash
+export PI_LANGFUSE_MAX_STRING_LENGTH=12000       # 每个普通字符串（提示词、system prompt、输出）
+export PI_LANGFUSE_MAX_TOOL_PAYLOAD_LENGTH=24000 # 每个工具输入/输出字符串
+export PI_LANGFUSE_MAX_DEPTH=6                    # 最大嵌套深度
+export PI_LANGFUSE_MAX_ARRAY_ITEMS=50             # 每个数组保留的最大元素数
+export PI_LANGFUSE_MAX_OBJECT_KEYS=80             # 每个对象保留的最大键数
+export PI_LANGFUSE_MAX_PAYLOAD_NODES=2000         # 每个负载访问的最大节点总数
+```
+
+普通字符串仍受 12,000 字符的有限默认上限约束。只有启用输入采集的 generation 输入中，完整且可由 SDK 提取的 base64 Data URI（媒体类型为不带参数的安全 RFC token/token；包括整段字符串和嵌入文本的形式）才会绕过此字符串上限，以便 Langfuse OTel SDK 提取并上传媒体。周围文本仍会脱敏和截断；带参数、媒体类型不安全、格式错误或被截断破坏的候选内容会变成有界标记。不另设媒体大小上限。
+
+元数据、模型参数、错误、输出和未采集的输入都不会保留 base64 Data URI。REST 兜底路径尚未上传媒体，因此只保存并发送省略标记，不发送原始数据，也不生成虚假的媒体引用。
+
+将任一上限设为 `0`、`off`、`none` 或 `unlimited` 可显式禁用该上限。未设置或无效值会回退到上述默认值；`PI_LANGFUSE_MAX_STRING_LENGTH=off` 仍受支持。
+REST 摄取请求（分数和自托管回退追踪）会按顺序拆分，并将 UTF-8 请求体固定限制在 3,000,000 字节以内，低于 Langfuse 文档规定的 3.5 MB 批次上限。超过该上限的单个事件会被跳过并明确报告，后续可发送事件仍会继续处理。
+
+`LANGFUSE_CAPTURE_TOOL_IO_BYTES` 独立控制精确字节元数据。默认值跟随各预设的工具 I/O 设置：`full-debug` 保留现有字节数，其他不采集工具 I/O 的预设也不采集字节数。设为 `true` 后，可以仅上报有界、已整形负载的字节数，而不上报工具内容。负载大小本身仍可能泄露敏感信息；仅在可以接受该侧信道时启用。
 ### 方式 3：持久化 `config.json`
 
 创建或更新 `~/.pi/agent/pi-langfuse/config.json`：
@@ -137,7 +159,8 @@ export LANGFUSE_CAPTURE_SOURCE_METADATA=false
   "host": "https://cloud.langfuse.com",
   "capture": {
     "LANGFUSE_PRIVACY_PRESET": "metadata-only",
-    "LANGFUSE_CAPTURE_INPUTS": "true"
+    "LANGFUSE_CAPTURE_INPUTS": "true",
+    "LANGFUSE_CAPTURE_TOOL_IO_BYTES": "false"
   }
 }
 ```
@@ -218,6 +241,18 @@ export OTEL_RESOURCE_ATTRIBUTES="service.version=1.2.3,vcs.repository.name=publi
 旧版本默认发送 `git_commit`、分支、remote、owner、仓库名及 `.pi-langfuse.metadata.json` 中的值。新 trace 改用 `vcs.ref.head.revision`，并停止读取该文件。启用源码采集前应更新 dashboard；历史 trace 不受影响。
 
 取消设置 `LANGFUSE_CAPTURE_SOURCE_METADATA` 可立即停止采集。迁移期间只有在必须保留旧 schema 时才固定到 `pi-langfuse@1.5.12`；这样也会恢复旧版本更宽泛的默认源码披露。
+
+## 质量集成端口
+
+质量工具可以使用公开的 `pi-langfuse/quality` 子路径，无需导入包内部文件：
+
+```ts
+import { createObservationCapturePort, createServiceEvidencePort } from "pi-langfuse/quality";
+```
+
+采集端口会先应用已配置的采集策略与脱敏规则，再结束一次观察节点，并可按请求刷新导出器。服务端口以有界方式读取 trace、observation、score、标注队列项目、标注 score 与 score config。不可用或部分完成时，两个端口都会返回显式的完整性与缺口证据。
+
+这些端口只提供可选遥测证据，不授权操作、不接受结果，也不管理工作流状态。凭据始终保留在已配置的 pi-langfuse 适配器内部，绝不会出现在返回值中。
 
 ## 故障排除
 

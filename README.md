@@ -106,6 +106,7 @@ Fine-grained flags override presets:
 export LANGFUSE_CAPTURE_INPUTS=true
 export LANGFUSE_CAPTURE_OUTPUTS=true
 export LANGFUSE_CAPTURE_TOOL_IO=false
+export LANGFUSE_CAPTURE_TOOL_IO_BYTES=false
 export LANGFUSE_CAPTURE_SYSTEM_PROMPT=false
 export LANGFUSE_CAPTURE_CWD=false
 export LANGFUSE_CAPTURE_SOURCE_METADATA=false
@@ -115,6 +116,8 @@ Source metadata remains off in every preset unless `LANGFUSE_CAPTURE_SOURCE_META
 
 All captured payloads are redacted before upload. The extension masks common API keys, bearer tokens, passwords, cookies, private keys, Langfuse keys, GitHub/npm/AWS-style tokens, and local absolute paths.
 
+`LANGFUSE_CAPTURE_TOOL_IO_BYTES` controls exact byte metadata separately from tool content. It follows each preset's tool-I/O setting by default: `full-debug` keeps existing counts, while presets that omit tool I/O also omit counts. Set it to `true` to export counts for bounded, shaped payloads without exporting tool content. Payload size can still reveal sensitive information, so enable this only when that side channel is acceptable.
+
 ### Payload limits
 
 Before upload, payloads are shaped: strings are truncated and deeply nested or
@@ -122,7 +125,7 @@ very wide structures are trimmed. These caps keep traces small and protect the
 Langfuse ingestion pipeline. Override any of them (no rebuild needed):
 
 ```bash
-export PI_LANGFUSE_MAX_STRING_LENGTH=12000       # per-string chars (system prompt, inputs)
+export PI_LANGFUSE_MAX_STRING_LENGTH=12000       # per ordinary string (prompt, system prompt, output)
 export PI_LANGFUSE_MAX_TOOL_PAYLOAD_LENGTH=24000 # per tool input/output chars
 export PI_LANGFUSE_MAX_DEPTH=6                    # max nesting depth
 export PI_LANGFUSE_MAX_ARRAY_ITEMS=50            # max array elements kept
@@ -130,11 +133,28 @@ export PI_LANGFUSE_MAX_OBJECT_KEYS=80            # max object keys kept
 export PI_LANGFUSE_MAX_PAYLOAD_NODES=2000        # max total nodes per payload
 ```
 
+The finite 12,000-character default still applies to ordinary strings. Complete
+SDK-extractable base64 Data URIs with safe, unparameterized RFC token/token media
+types, whether whole strings or embedded in text, bypass only this cap and only
+in capture-enabled generation inputs so the Langfuse OTel SDK can extract and
+upload them. Surrounding text remains redacted and capped; parameterized, unsafe,
+malformed, or truncation-damaged candidates become bounded markers. No separate
+media size limit is added.
+
+Metadata, model parameters, errors, outputs, and uncaptured inputs never preserve
+base64 Data URIs. The REST fallback stores and sends omission markers instead of
+raw data or synthetic media references because that path has not uploaded the
+media.
+
 Set any limit to `0`, `off`, `none`, or `unlimited` to disable that cap
-entirely (captures the full value). Unset or invalid values fall back to the
-defaults shown above. To capture a very large system prompt or big tool
-payloads in full, raise or disable the relevant limit (e.g.
-`PI_LANGFUSE_MAX_STRING_LENGTH=off`).
+entirely (captures the full ordinary value). Unset or invalid values fall back
+to the defaults shown above. Explicit `PI_LANGFUSE_MAX_STRING_LENGTH=off`
+remains supported.
+
+REST ingestion requests (scores and self-hosted fallback traces) are split in
+order at a fixed 3,000,000-byte UTF-8 body ceiling, below Langfuse's documented
+3.5 MB batch limit. An individual event above that ceiling is skipped and
+reported explicitly while later sendable events continue.
 
 ### Method 3: Persistent `config.json`
 
@@ -158,7 +178,8 @@ Fine-grained capture flags can also be persisted:
   "host": "https://cloud.langfuse.com",
   "capture": {
     "LANGFUSE_PRIVACY_PRESET": "metadata-only",
-    "LANGFUSE_CAPTURE_INPUTS": "true"
+    "LANGFUSE_CAPTURE_INPUTS": "true",
+    "LANGFUSE_CAPTURE_TOOL_IO_BYTES": "false"
   }
 }
 ```
@@ -239,6 +260,18 @@ export OTEL_RESOURCE_ATTRIBUTES="service.version=1.2.3,vcs.repository.name=publi
 Earlier versions emitted `git_commit`, branch, remote, owner, repository, and repo-local `.pi-langfuse.metadata.json` values by default. New traces use `vcs.ref.head.revision` and stop reading that file. Update dashboards before enabling source capture; historical traces are unchanged.
 
 Unset `LANGFUSE_CAPTURE_SOURCE_METADATA` to stop collection immediately. Pin `pi-langfuse@1.5.12` only if the old schema is required during migration; doing so also restores its broader default source disclosure.
+
+## Quality Integration Ports
+
+Quality tooling can use the public `pi-langfuse/quality` subpath without importing package internals:
+
+```ts
+import { createObservationCapturePort, createServiceEvidencePort } from "pi-langfuse/quality";
+```
+
+The capture port applies the configured capture policy and redaction before ending one observation, with optional exporter flush. The service port reads bounded traces, observations, scores, annotation queue items, annotation scores, and score configs. Both ports return explicit completeness and gap evidence for unavailable or partial work.
+
+These ports provide optional telemetry evidence only. They do not authorize actions, accept results, or manage workflow state. Credentials remain inside the configured pi-langfuse adapter and are never returned.
 
 ## Troubleshooting
 
