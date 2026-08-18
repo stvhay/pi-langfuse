@@ -140,6 +140,19 @@ test("extractUsage omits absent or invalid cache usage", () => {
       total: 0,
     });
   }
+
+  assert.deepEqual(extractUsage({ usage: {
+    cacheRead: "invalid",
+    cache_read: 0,
+    cacheWrite: false,
+    cache_write: 7,
+  } }), {
+    input: 0,
+    output: 0,
+    total: 0,
+    cacheRead: 0,
+    cacheWrite: 7,
+  });
 });
 
 test("normalizeContentForLangfuse converts Pi toolCall content to OpenAI tool_calls", () => {

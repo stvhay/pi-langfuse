@@ -432,9 +432,9 @@ function extractUsageCount(
   for (const key of keys) {
     if (!Object.hasOwn(usage, key)) continue;
     const value = usage[key];
-    return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0
-      ? value
-      : undefined;
+    if (typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0) {
+      return value;
+    }
   }
   return undefined;
 }
