@@ -425,6 +425,20 @@ export function getMessageFromEvent(event: Record<string, unknown>): Record<stri
   return undefined;
 }
 
+function extractUsageCount(
+  usage: Record<string, unknown>,
+  keys: readonly string[],
+): number | undefined {
+  for (const key of keys) {
+    if (!Object.hasOwn(usage, key)) continue;
+    const value = usage[key];
+    return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0
+      ? value
+      : undefined;
+  }
+  return undefined;
+}
+
 export function extractUsage(messageOrEvent: Record<string, unknown>): Record<string, number> | undefined {
   const usage = (messageOrEvent.usage ??
     (messageOrEvent.message && typeof messageOrEvent.message === "object"
@@ -437,15 +451,15 @@ export function extractUsage(messageOrEvent: Record<string, unknown>): Record<st
   const input = Number(usage.input ?? usage.inputTokens ?? usage.prompt_tokens ?? usage.promptTokens ?? 0);
   const output = Number(usage.output ?? usage.outputTokens ?? usage.completion_tokens ?? usage.completionTokens ?? 0);
   const total = Number(usage.total ?? usage.totalTokens ?? usage.total_tokens ?? input + output);
-  const cacheRead = Number(usage.cacheRead ?? usage.cache_read ?? usage.cachedTokens ?? 0);
-  const cacheWrite = Number(usage.cacheWrite ?? usage.cache_write ?? 0);
+  const cacheRead = extractUsageCount(usage, ["cacheRead", "cache_read", "cachedTokens"]);
+  const cacheWrite = extractUsageCount(usage, ["cacheWrite", "cache_write"]);
 
   return {
     input,
     output,
     total,
-    ...(cacheRead ? { cacheRead } : {}),
-    ...(cacheWrite ? { cacheWrite } : {}),
+    ...(cacheRead !== undefined ? { cacheRead } : {}),
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
   };
 }
 

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   extractAssistantOutput,
   extractModelParameters,
+  extractUsage,
   normalizeContentForLangfuse,
   shapePayload,
 } from "../src/utils.ts";
@@ -111,6 +112,34 @@ test("extractModelParameters keeps supported scalar request parameters only", ()
     frequency_penalty: -0.1,
     reasoning_effort: "medium",
   });
+});
+
+test("extractUsage preserves explicit zero and nonzero cache usage aliases", () => {
+  for (const [usage, cache] of [
+    [{ cacheRead: 0, cacheWrite: 0 }, { cacheRead: 0, cacheWrite: 0 }],
+    [{ cache_read: 0, cache_write: 0 }, { cacheRead: 0, cacheWrite: 0 }],
+    [{ cachedTokens: 0 }, { cacheRead: 0 }],
+    [{ cacheRead: 12, cacheWrite: 3 }, { cacheRead: 12, cacheWrite: 3 }],
+  ] as const) {
+    assert.deepEqual(extractUsage({ usage }), {
+      input: 0,
+      output: 0,
+      total: 0,
+      ...cache,
+    });
+  }
+});
+
+test("extractUsage omits absent or invalid cache usage", () => {
+  assert.deepEqual(extractUsage({ usage: {} }), { input: 0, output: 0, total: 0 });
+
+  for (const value of [true, false, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, "0", null]) {
+    assert.deepEqual(extractUsage({ usage: { cacheRead: value, cacheWrite: value } }), {
+      input: 0,
+      output: 0,
+      total: 0,
+    });
+  }
 });
 
 test("normalizeContentForLangfuse converts Pi toolCall content to OpenAI tool_calls", () => {
