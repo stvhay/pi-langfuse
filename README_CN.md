@@ -159,16 +159,27 @@ export PI_LANGFUSE_MAX_PAYLOAD_NODES=2000        # 单个负载的最大总节�
 任意上限设置为 `0`、`off`、`none` 或 `unlimited` 即表示关闭该限制（采集完整值）；未设置或非法值回退到上方默认值。
 若想完整采集很大的 system prompt 或工具负载，可以调高或关闭相关限制（例如 `PI_LANGFUSE_MAX_STRING_LENGTH=off`）。
 
-REST 回退摄取会按字节切分，保证每个请求体都远低于 Langfuse 网关的负载限制（约 4.5MB）。以下变量控制切分预算
-与整个回退负载的硬上限：
+评分和 REST 回退共用 **3,000,000 字节**的请求硬上限（含 JSON 外层）。沿用上游切分器并保留事件顺序；
+单个超大事件会报告 413 类型错误，但不阻止后续事件。评分重试保留评分 ID 和摄取事件 ID。
 
 ```bash
-export PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES=4194304  # 单次请求体预算，默认 4MB
-
-export PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES=33554432  # 整体负载上限，默认 32MB
+export PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES=3000000  # 可降低，但不能提高硬上限
+export PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES=33554432  # 可选的整体负载跳过阈值
 ```
 
-当累积的回退负载超过 32MB 上限时，会跳过摄取并给出告警，而不是尝试一次注定失败的超大上传。
+此 vendor 版本默认不按总大小跳过回退；关闭流程仍受时间预算限制。显式设置总大小阈值后，超过阈值的回退会被跳过并告警。
+
+### Vendor 采集与质量接口
+
+有效且完整的媒体 data URI 仅在已启用采集的 generation 输入中保留，供 OTel 提取媒体。其他字段及 REST 回退
+使用省略标记；格式错误的媒体使用有界错误标记。普通文本先脱敏，再截断；REST 不生成虚假的媒体引用。
+
+`LANGFUSE_CAPTURE_TOOL_IO_BYTES` 独立控制工具负载的有界 UTF-8 字节统计，仅在 `full-debug` 中默认开启。
+元数据区分可用、截断、未知、缺失及不可用状态。关闭工具 IO 采集后，状态消息也不会泄露错误详情。
+
+`pi-langfuse/quality` 导出 `createObservationCapturePort` 和 `createServiceEvidencePort`，提供有界采集和查询、
+取消、完整性及缺口报告，不授予执行或审批权限。缓存用量仅使用 Langfuse 标准键，保留明确的零，忽略缺失或
+无效值，并选择首个有效别名。TTL 和可选推理 token 拆分保持上游语义。
 
 ### 推理（reasoning）token
 

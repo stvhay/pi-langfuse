@@ -165,18 +165,40 @@ defaults shown above. To capture a very large system prompt or big tool
 payloads in full, raise or disable the relevant limit (e.g.
 `PI_LANGFUSE_MAX_STRING_LENGTH=off`).
 
-The REST fallback ingestion is chunked so each request body stays well below
-the Langfuse gateway's payload limit (~4.5MB). These knobs control the chunk
-budget and a hard ceiling for the whole fallback payload:
+Scores and REST fallback share a hard **3,000,000-byte request ceiling**, including
+the JSON envelope. The upstream splitter preserves event order. An individually
+oversized event reports a 413-shaped error without blocking later events. Score
+retries retain both score IDs and ingestion envelope IDs after partial delivery.
 
 ```bash
-export PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES=4194304  # per-request body budget, default 4MB
-
-export PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES=33554432  # whole-payload ceiling, default 32MB
+export PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES=3000000  # may lower, never raise, the hard ceiling
+export PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES=33554432  # optional whole-payload skip threshold
 ```
 
-When the accumulated fallback payload exceeds the 32MB ceiling, ingestion is
-skipped with a warning instead of attempting an unrecoverably large upload.
+There is **no default total-size skip** in this vendor build: the shutdown deadline
+bounds delivery, while byte-safe chunks can carry large aggregate traces. Setting
+an explicit total threshold opts into skipping larger fallback payloads with a warning.
+
+### Vendor capture and quality contracts
+
+Complete, valid media data URIs survive finite string caps only on captured generation
+inputs sent through OTel media extraction. Other fields and the REST fallback replace
+media with omission markers; malformed candidates receive a bounded error marker.
+Ordinary text is redacted before truncation. REST fallback never invents media references.
+
+`LANGFUSE_CAPTURE_TOOL_IO_BYTES` controls bounded UTF-8 tool payload byte metadata
+independently of tool IO capture. It defaults to true only in `full-debug`. Metadata
+distinguishes available, truncated, unknown, absent, and unavailable values. Disabled
+tool IO never exposes error details in status messages.
+
+`pi-langfuse/quality` exports `createObservationCapturePort` and
+`createServiceEvidencePort`. Capture returns explicit completeness and gaps; service
+reads enforce query bounds, pagination limits, cancellation, and incomplete-response
+reporting. These ports provide evidence only, not execution or approval authority.
+
+Cache usage uses canonical Langfuse keys only. Explicit zero remains zero; missing or
+invalid cache counts remain absent. Valid secondary aliases may replace invalid primary
+values. TTL splitting and opt-in reasoning splitting retain upstream semantics.
 
 ### Reasoning tokens
 

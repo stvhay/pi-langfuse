@@ -110,10 +110,13 @@ Relevant implementation details:
 - The runtime is created lazily in `src/langfuse.ts`.
 - OpenTelemetry export is the primary path.
 - If OTel accepts spans but the trace never becomes visible, the extension falls back to Langfuse REST ingestion.
-- REST fallback ingestion is chunked by serialized byte size (`DEFAULT_MAX_INGESTION_BATCH_BYTES`,
-  default 4MB) so a single request stays below the Langfuse gateway ~4.5MB body limit, and it is skipped
-  with a warning when the whole payload exceeds `DEFAULT_MAX_FALLBACK_TOTAL_BYTES` (default 32MB).
-  Both knobs are env-tunable (`PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES`, `PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES`).
+- Scores and REST fallback share a hard 3,000,000-byte request ceiling. The upstream splitter is
+  called by shared `ingestBatch`; oversized individual events report errors without blocking later events.
+  `PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES` can lower, not raise, that bound. There is no default total-size
+  skip; `PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES` opts into one. Shutdown remains deadline-bounded.
+- Keep valid generation-input media transient on the OTel path; sanitize REST records and other fields.
+  Preserve independent `captureToolIoBytes` states, generic private tool errors, canonical cache zero/missing
+  semantics, and the `pi-langfuse/quality` evidence-only ports.
 - `splitIngestionBatch()` preserves entries exactly across chunks; keep the trace-create entry first.
 - Scores are sent separately through the Langfuse client; they are not part of the OTel span export path.
 - Root trace IO is mirrored from the root agent observation when `setTraceIO()` is available.

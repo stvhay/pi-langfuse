@@ -132,7 +132,7 @@ export interface ToolState {
   toolName: string;
   ended: boolean;
   startedAt: number;
-  inputBytes: number;
+  inputByteMetadata: Record<string, unknown>;
   parentToolCallId?: string;
 }
 

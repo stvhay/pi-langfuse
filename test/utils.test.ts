@@ -90,6 +90,30 @@ test("shapePayload preserves circular protection for normal payloads", () => {
   });
 });
 
+test("shapePayload parses serialized JSON before preserving media", () => {
+  const media = "data:image/png;base64,aGVsbG8=";
+  const shaped = shapePayload(
+    JSON.stringify({ image: media, prompt: "p".repeat(100) }),
+    { maxString: 16, preserveMedia: true },
+  ) as Record<string, unknown>;
+
+  assert.equal(shaped.image, media);
+  assert.equal(shaped.prompt, `${"p".repeat(16)}... [truncated]`);
+});
+
+test("extractModelParameters omits valid and rejects unsupported media", () => {
+  const params = extractModelParameters({
+    reasoning_effort: "prefix data:image/png;base64,aGVsbG8= suffix",
+    topP: "data:image/png;charset=utf-8;base64,aGVsbG8=",
+  });
+
+  assert.deepEqual(params, {
+    reasoning_effort: "prefix [media data URI omitted] suffix",
+    topP: "[malformed media data URI]",
+  });
+  assert.doesNotMatch(JSON.stringify(params), /data:image\/png|base64|aGVsbG8=/);
+});
+
 test("extractModelParameters keeps supported scalar request parameters only", () => {
   const params = extractModelParameters({
     temperature: 0.2,
@@ -203,6 +227,7 @@ test("extractUsage reports cache tokens under keys Langfuse buckets as input", (
     input: 2,
     output: 2546,
     total: 120756,
+    cache_read_input_tokens: 0,
     cache_creation_input_tokens: 118208,
   });
 
@@ -222,6 +247,7 @@ test("extractUsage keeps the TTL-agnostic cache write key when no hour-TTL share
     input: 2,
     output: 2546,
     total: 120756,
+    cache_read_input_tokens: 0,
     cache_creation_input_tokens: 118208,
   });
 });
@@ -236,6 +262,7 @@ test("extractUsage splits cache writes by TTL when an hour-TTL share is reported
     input: 2,
     output: 2546,
     total: 120756,
+    cache_read_input_tokens: 0,
     input_cache_creation_5m: 100000,
     input_cache_creation_1h: 18208,
   });

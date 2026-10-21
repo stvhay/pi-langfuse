@@ -1,6 +1,7 @@
 import type { LangfuseRuntime, LangfuseScoreClient, PendingScore } from "./types.js";
 import { state } from "./state.js";
 import { randomUUID } from "node:crypto";
+import { redactValue } from "./redaction.js";
 
 let runtime: LangfuseRuntime | null = null;
 let registeredContextManager: OtelContextManager | null = null;
@@ -70,13 +71,13 @@ const DEFAULT_SCORE_FLUSH_AT = 10;
 const DEFAULT_SCORE_FLUSH_INTERVAL_MS = 1_000;
 const MAX_SCORE_QUEUE_SIZE = 100_000;
 const MAX_SCORE_BATCH_SIZE = 100;
-// Langfuse gateways (incl. langfuse-dx.wair.ac.cn) reject ingestion bodies above
-// ~4.5MB with HTTP 413. Keep the default chunk budget safely below that limit.
-const DEFAULT_MAX_INGESTION_BATCH_BYTES = 4 * 1024 * 1024;
-// Hard ceiling for the whole REST fallback payload. Above this the fallback is
-// pointless (it would need dozens of requests during a bounded shutdown) and is
-// skipped with a warning.
-const DEFAULT_MAX_FALLBACK_TOTAL_BYTES = 32 * 1024 * 1024;
+// Shared hard bound for scores and REST fallback, including the JSON envelope.
+const MAX_INGESTION_REQUEST_BYTES = 3_000_000;
+const DEFAULT_MAX_INGESTION_BATCH_BYTES = MAX_INGESTION_REQUEST_BYTES;
+// Preserve delivery by default; an operator can opt into a total-size skip.
+// Shutdown remains deadline-bounded regardless of total payload size.
+const DEFAULT_MAX_FALLBACK_TOTAL_BYTES = Number.POSITIVE_INFINITY;
+const scoreEventIds = new WeakMap<PendingScore, string>();
 
 let shutdownStepTimeoutMs = DEFAULT_SHUTDOWN_STEP_TIMEOUT_MS;
 
@@ -100,11 +101,11 @@ function getScoreShutdownTimeoutMs(): number {
 }
 
 function getMaxIngestionBatchBytes(): number {
-  return resolvePositiveEnvNumber(
+  return Math.min(MAX_INGESTION_REQUEST_BYTES, resolvePositiveEnvNumber(
     "PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES",
     DEFAULT_MAX_INGESTION_BATCH_BYTES,
     true,
-  );
+  ));
 }
 
 function getMaxFallbackTotalBytes(): number {
@@ -243,29 +244,58 @@ function ingestionHeaders(rt: LangfuseRuntime): Record<string, string> {
   };
 }
 
-async function ingestBatch(rt: LangfuseRuntime, batch: unknown[], signal: AbortSignal): Promise<unknown[]> {
+async function ingestBatch(
+  rt: LangfuseRuntime,
+  batch: unknown[],
+  signal: AbortSignal,
+  continueAfterFailure = false,
+): Promise<unknown[]> {
   const config = getRuntimeConfig(rt);
-  if (!config) {
-    throw new Error("Langfuse runtime config is unavailable");
-  }
-
-  const response = await fetch(`${config.host.replace(/\/$/, "")}/api/public/ingestion`, {
-    method: "POST",
-    headers: ingestionHeaders(rt),
-    body: JSON.stringify({ batch }),
-    signal,
+  if (!config) throw new Error("Langfuse runtime config is unavailable");
+  const maxBytes = getMaxIngestionBatchBytes();
+  const errors: unknown[] = [];
+  const accepted = batch.filter((event, index) => {
+    const bytes = serializedBytes({ batch: [event] });
+    if (bytes <= maxBytes) return true;
+    const id = event && typeof event === "object" && typeof (event as { id?: unknown }).id === "string"
+      ? (event as { id: string }).id : `batch[${index}]`;
+    errors.push({
+      id, status: 413,
+      message: `Langfuse ingestion event at batch index ${index} exceeds the ${maxBytes.toLocaleString("en-US")} byte request ceiling (${bytes.toLocaleString("en-US")} request bytes)`,
+    });
+    return false;
   });
-  if (!response.ok) {
-    throw new Error(`Langfuse ingestion failed with HTTP ${response.status}`);
-  }
 
-  const text = await response.text();
-  if (!text) {
-    return [];
+  // Use the upstream splitter for every ingestion path, including scores.
+  for (const chunk of splitIngestionBatch(accepted, maxBytes)) {
+    signal.throwIfAborted();
+    try {
+      const response = await fetch(`${config.host.replace(/\/$/, "")}/api/public/ingestion`, {
+        method: "POST",
+        headers: ingestionHeaders(rt),
+        body: JSON.stringify({ batch: chunk }),
+        signal,
+      });
+      if (!response.ok) throw new Error(`Langfuse ingestion failed with HTTP ${response.status}`);
+      const text = await response.text();
+      if (text) {
+        const body = JSON.parse(text) as { errors?: unknown[] };
+        if (Array.isArray(body.errors)) errors.push(...body.errors);
+      }
+    } catch (error) {
+      if (!continueAfterFailure || signal.aborted) throw error;
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
   }
+  return errors;
+}
 
-  const responseBody = JSON.parse(text) as { errors?: unknown[] };
-  return Array.isArray(responseBody.errors) ? responseBody.errors : [];
+function scoreEventId(score: PendingScore): string {
+  const existing = scoreEventIds.get(score);
+  if (existing) return existing;
+  const id = randomUUID();
+  scoreEventIds.set(score, id);
+  return id;
 }
 
 function serializedBytes(value: unknown): number {
@@ -319,7 +349,7 @@ async function flushPendingScores(rt: LangfuseRuntime, signal: AbortSignal): Pro
         rt,
         scores.map((score) => ({
           type: "score-create",
-          id: randomUUID(),
+          id: scoreEventId(score),
           timestamp: nowIso(),
           body: score,
         })),
@@ -417,19 +447,28 @@ function mergeMetadata(current: Record<string, unknown> | undefined, next: Recor
   return next ? { ...(current ?? {}), ...next } : current;
 }
 
+function prepareRestFallbackValue(value: unknown): unknown {
+  return redactValue(value);
+}
+
 function applyObservationUpdate(record: RestFallbackObservation, body: Record<string, unknown> | undefined) {
   if (!body) {
     return;
   }
 
-  if ("input" in body) record.input = body.input;
-  if ("output" in body) record.output = body.output;
+  if ("input" in body) record.input = prepareRestFallbackValue(body.input);
+  if ("output" in body) record.output = prepareRestFallbackValue(body.output);
   if ("metadata" in body && body.metadata && typeof body.metadata === "object") {
-    record.metadata = mergeMetadata(record.metadata, body.metadata as Record<string, unknown>);
+    record.metadata = mergeMetadata(
+      record.metadata,
+      prepareRestFallbackValue(body.metadata) as Record<string, unknown>,
+    );
   }
-  if (typeof body.model === "string") record.model = body.model;
+  if (typeof body.model === "string") {
+    record.model = prepareRestFallbackValue(body.model) as string;
+  }
   if (body.modelParameters && typeof body.modelParameters === "object") {
-    record.modelParameters = body.modelParameters as Record<string, string | number>;
+    record.modelParameters = prepareRestFallbackValue(body.modelParameters) as Record<string, string | number>;
   }
   if (body.usageDetails && typeof body.usageDetails === "object") {
     record.usageDetails = body.usageDetails as Record<string, number>;
@@ -438,7 +477,9 @@ function applyObservationUpdate(record: RestFallbackObservation, body: Record<st
     record.costDetails = body.costDetails as Record<string, number>;
   }
   if (typeof body.level === "string") record.level = body.level as RestFallbackObservation["level"];
-  if (typeof body.statusMessage === "string") record.statusMessage = body.statusMessage;
+  if (typeof body.statusMessage === "string") {
+    record.statusMessage = prepareRestFallbackValue(body.statusMessage) as string;
+  }
   const completionStartTime = toIso(body.completionStartTime);
   if (completionStartTime) record.completionStartTime = completionStartTime;
 }
@@ -448,10 +489,13 @@ function applyTraceUpdate(store: RestFallbackStore, body: Record<string, unknown
     return;
   }
 
-  if ("input" in body) store.trace.input = body.input;
-  if ("output" in body) store.trace.output = body.output;
+  if ("input" in body) store.trace.input = prepareRestFallbackValue(body.input);
+  if ("output" in body) store.trace.output = prepareRestFallbackValue(body.output);
   if ("metadata" in body && body.metadata && typeof body.metadata === "object") {
-    store.trace.metadata = mergeMetadata(store.trace.metadata, body.metadata as Record<string, unknown>);
+    store.trace.metadata = mergeMetadata(
+      store.trace.metadata,
+      prepareRestFallbackValue(body.metadata) as Record<string, unknown>,
+    );
   }
 }
 
@@ -544,6 +588,7 @@ function wrapObservation(
   const id = observation.id || randomUUID();
   const traceId = observation.traceId || store.trace?.id || randomUUID();
   const metadata = body?.metadata && typeof body.metadata === "object" ? body.metadata as Record<string, unknown> : undefined;
+  const fallbackMetadata = prepareRestFallbackValue(metadata) as Record<string, unknown> | undefined;
   const record: RestFallbackObservation = {
     id,
     traceId,
@@ -551,7 +596,7 @@ function wrapObservation(
     type: observationType(asType),
     startTime: nowIso(),
     parentObservationId,
-    metadata: mergeMetadata(metadata, asType && asType !== "generation" && asType !== "span" ? { langfuseObservationType: asType } : undefined),
+    metadata: mergeMetadata(fallbackMetadata, asType && asType !== "generation" && asType !== "span" ? { langfuseObservationType: asType } : undefined),
   };
   applyObservationUpdate(record, body);
 
@@ -564,11 +609,11 @@ function wrapObservation(
       id: traceId,
       timestamp: record.startTime,
       name,
-      input: body?.input,
+      input: prepareRestFallbackValue(body?.input),
       sessionId: propagated.sessionId
-        ?? (typeof metadata?.sessionId === "string" ? metadata.sessionId : state.currentSessionId || undefined),
+        ?? (typeof fallbackMetadata?.sessionId === "string" ? fallbackMetadata.sessionId : state.currentSessionId || undefined),
       userId: propagated.userId ?? state.config?.userId,
-      metadata,
+      metadata: fallbackMetadata,
     };
   }
 
@@ -696,21 +741,33 @@ async function waitForTraceVisibility(
   store: RestFallbackStore,
   traceId: string,
   signal: AbortSignal,
+  timeoutMs = OTEL_VISIBILITY_TIMEOUT_MS,
 ): Promise<TraceVisibility> {
-  const deadline = Date.now() + OTEL_VISIBILITY_TIMEOUT_MS;
+  if (timeoutMs <= 0) {
+    return "missing";
+  }
 
-  while (true) {
-    const visibility = await getTraceVisibility(rt, store, traceId, signal);
-    if (visibility !== "missing") {
-      return visibility;
+  const deadline = Date.now() + timeoutMs;
+  const visibilitySignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  try {
+    while (true) {
+      const visibility = await getTraceVisibility(rt, store, traceId, visibilitySignal);
+      if (visibility !== "missing") {
+        return visibility;
+      }
+
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        return "missing";
+      }
+
+      await delay(Math.min(OTEL_VISIBILITY_POLL_INTERVAL_MS, remainingMs), visibilitySignal);
     }
-
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
-      return "missing";
+  } catch (error) {
+    if (signal.aborted) {
+      throw error;
     }
-
-    await delay(Math.min(OTEL_VISIBILITY_POLL_INTERVAL_MS, remainingMs), signal);
+    return "missing";
   }
 }
 
@@ -718,14 +775,29 @@ function eventTimestamp(record: { endTime?: string; startTime?: string; timestam
   return record.endTime ?? record.startTime ?? record.timestamp ?? nowIso();
 }
 
-async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal) {
+async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal, deadline: number) {
   const store = rt.restFallback as RestFallbackStore | undefined;
   if (!store?.trace || store.attempted) {
     return;
   }
   store.attempted = true;
 
-  const visibility = await waitForTraceVisibility(rt, store, store.trace.id, signal);
+  const trace = store.trace;
+  trace.input = prepareRestFallbackValue(trace.input);
+  trace.output = prepareRestFallbackValue(trace.output);
+  trace.metadata = prepareRestFallbackValue(trace.metadata) as Record<string, unknown> | undefined;
+  for (const observation of store.observations) {
+    observation.input = prepareRestFallbackValue(observation.input);
+    observation.output = prepareRestFallbackValue(observation.output);
+    observation.metadata = prepareRestFallbackValue(observation.metadata) as Record<string, unknown> | undefined;
+    observation.model = prepareRestFallbackValue(observation.model) as string | undefined;
+    observation.modelParameters = prepareRestFallbackValue(observation.modelParameters) as Record<string, string | number> | undefined;
+    observation.statusMessage = prepareRestFallbackValue(observation.statusMessage) as string | undefined;
+  }
+
+  const remainingMs = Math.max(0, deadline - Date.now());
+  const visibilityTimeoutMs = Math.min(OTEL_VISIBILITY_TIMEOUT_MS, Math.floor(remainingMs / 2));
+  const visibility = await waitForTraceVisibility(rt, store, trace.id, signal, visibilityTimeoutMs);
   if (visibility === "visible") {
     return;
   }
@@ -734,7 +806,6 @@ async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal)
     return;
   }
 
-  const trace = store.trace;
   const entries: any[] = [
     {
       type: "trace-create",
@@ -793,29 +864,13 @@ async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal)
     return;
   }
 
-  const chunks = splitIngestionBatch(entries, getMaxIngestionBatchBytes());
-  const errors: unknown[] = [];
-  for (const chunk of chunks) {
-    if (signal.aborted) {
-      break;
-    }
-    try {
-      errors.push(...(await ingestBatch(rt, chunk, signal)));
-    } catch (error) {
-      if (signal.aborted && isAbortError(error)) {
-        break;
-      }
-      rememberRuntimeError("REST fallback ingestion", error);
-      console.warn("📊 Langfuse: REST fallback ingestion chunk failed", error);
-      errors.push(error instanceof Error ? error.message : String(error));
-    }
-  }
+  const errors = await ingestBatch(rt, entries, signal, true);
   if (errors.length > 0) {
     rememberRuntimeError("REST fallback ingestion", new Error(JSON.stringify(errors)));
     console.warn("📊 Langfuse: REST fallback ingestion reported errors", errors);
   } else {
     debugLog(
-      `📊 Langfuse: OTel trace ${trace.id} was not visible; wrote fallback trace via REST ingestion (${chunks.length} chunk(s))`,
+      `📊 Langfuse: OTel trace ${trace.id} was not visible; wrote fallback trace via bounded REST ingestion`,
     );
   }
 }
@@ -952,7 +1007,7 @@ function doShutdownRuntime(): Promise<void> {
       await runShutdownStep("OTel tracer shutdown", () => rt.tracerProvider?.shutdown?.(), deadline);
       await runShutdownStep(
         "REST fallback ingestion",
-        () => fallbackToRestIngestion(rt, controller.signal),
+        () => fallbackToRestIngestion(rt, controller.signal, deadline),
         deadline,
         controller.signal,
       );

@@ -82,6 +82,7 @@ function inferPreset(policy: CapturePolicy): PrivacyPreset | "custom" {
         captureInputs: false,
         captureOutputs: false,
         captureToolIo: false,
+        captureToolIoBytes: false,
         captureSystemPrompt: false,
         captureCwd: false,
       },
@@ -92,6 +93,7 @@ function inferPreset(policy: CapturePolicy): PrivacyPreset | "custom" {
         captureInputs: true,
         captureOutputs: false,
         captureToolIo: false,
+        captureToolIoBytes: false,
         captureSystemPrompt: false,
         captureCwd: false,
       },
@@ -102,6 +104,7 @@ function inferPreset(policy: CapturePolicy): PrivacyPreset | "custom" {
         captureInputs: true,
         captureOutputs: true,
         captureToolIo: false,
+        captureToolIoBytes: false,
         captureSystemPrompt: false,
         captureCwd: false,
       },
@@ -112,6 +115,7 @@ function inferPreset(policy: CapturePolicy): PrivacyPreset | "custom" {
         captureInputs: true,
         captureOutputs: true,
         captureToolIo: true,
+        captureToolIoBytes: true,
         captureSystemPrompt: true,
         captureCwd: true,
       },
@@ -123,6 +127,7 @@ function inferPreset(policy: CapturePolicy): PrivacyPreset | "custom" {
       policy.captureInputs === presetPolicy.captureInputs &&
       policy.captureOutputs === presetPolicy.captureOutputs &&
       policy.captureToolIo === presetPolicy.captureToolIo &&
+      policy.captureToolIoBytes === presetPolicy.captureToolIoBytes &&
       policy.captureSystemPrompt === presetPolicy.captureSystemPrompt &&
       policy.captureCwd === presetPolicy.captureCwd
     ) {
@@ -137,6 +142,7 @@ function describePolicy(policy: CapturePolicy) {
     `captureInputs: ${policy.captureInputs}`,
     `captureOutputs: ${policy.captureOutputs}`,
     `captureToolIo: ${policy.captureToolIo}`,
+    `captureToolIoBytes: ${policy.captureToolIoBytes}`,
     `captureSystemPrompt: ${policy.captureSystemPrompt}`,
     `captureCwd: ${policy.captureCwd}`,
     `captureSourceMetadata: ${policy.captureSourceMetadata}`,
@@ -218,6 +224,7 @@ function formatStatus(configPath: string, env: Record<string, string | undefined
     `  inputs: ${flag(policy.captureInputs)}`,
     `  outputs: ${flag(policy.captureOutputs)}`,
     `  tool IO: ${flag(policy.captureToolIo)}`,
+    `  tool IO bytes: ${flag(policy.captureToolIoBytes)}`,
     `  system prompt: ${flag(policy.captureSystemPrompt)}`,
     `  cwd: ${flag(policy.captureCwd)}`,
     `  absolute paths: ${flag(policy.capturePaths)}`,

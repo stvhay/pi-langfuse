@@ -1,7 +1,7 @@
 import { getLimits } from "./limits.js";
 import { getUsageOptions, type UsageOptions } from "./usage-options.js";
 import { createCapturePolicy, redactOptionsFor, type CapturePolicy } from "./capture-policy.js";
-import { redactValue } from "./redaction.js";
+import { mapMediaDataUriSegments, redactString, redactValue } from "./redaction.js";
 import { state } from "./state.js";
 
 export function getCapturePolicy(): CapturePolicy {
@@ -39,6 +39,8 @@ export function shapePayload(
     maxObjectKeys?: number;
     redact?: boolean;
     parseJson?: boolean;
+    preserveMedia?: boolean;
+    onTruncate?: () => void;
   } = {},
 ): unknown {
   const limits = getLimits();
@@ -48,6 +50,7 @@ export function shapePayload(
   const maxArrayItems = options.maxArrayItems ?? limits.maxArrayItems;
   const maxObjectKeys = options.maxObjectKeys ?? limits.maxObjectKeys;
   const budget = { exhausted: false, nodeCount: 0 };
+  const markTruncated = () => options.onTruncate?.();
 
   function visit(item: unknown, remainingDepth: number, seen: WeakSet<object>): unknown {
     if (budget.exhausted) {
@@ -57,17 +60,36 @@ export function shapePayload(
     budget.nodeCount++;
     if (budget.nodeCount > maxNodes) {
       budget.exhausted = true;
+      markTruncated();
       return PAYLOAD_TOO_LARGE;
     }
 
     if (typeof item === "string") {
-      const truncated = truncate(item, maxString);
-      if (options.parseJson === false) {
-        return truncated;
+      if (item.length > maxString) {
+        markTruncated();
       }
-      const parsed = tryParseJson(truncated);
-      if (parsed === truncated) {
-        return truncated;
+      if (options.parseJson !== false && options.preserveMedia) {
+        const parsed = tryParseJson(item);
+        if (parsed !== item) {
+          return visit(parsed, remainingDepth - 1, seen);
+        }
+      }
+
+      const shaped = options.redact === false
+        ? options.preserveMedia
+          ? mapMediaDataUriSegments(item, (media) => media, (text) => truncate(text, maxString))
+          : truncate(item, maxString)
+        : redactString(item, {
+            ...redactOptionsFor(getCapturePolicy()),
+            maxStringLength: maxString,
+            preserveMedia: options.preserveMedia,
+          });
+      if (options.parseJson === false) {
+        return shaped;
+      }
+      const parsed = tryParseJson(shaped);
+      if (parsed === shaped) {
+        return shaped;
       }
       return visit(parsed, remainingDepth - 1, seen);
     }
@@ -90,12 +112,16 @@ export function shapePayload(
     }
 
     if (remainingDepth <= 0) {
+      markTruncated();
       return `[max depth ${depth} reached]`;
     }
 
     if (Array.isArray(item)) {
       const output: unknown[] = [];
       const limit = Math.min(item.length, maxArrayItems);
+      if (item.length > limit) {
+        markTruncated();
+      }
       for (let index = 0; index < limit; index++) {
         output.push(visit(item[index], remainingDepth - 1, seen));
         if (budget.exhausted) {
@@ -106,6 +132,9 @@ export function shapePayload(
     }
 
     if (item instanceof Error) {
+      if (item.stack && item.stack.length > maxString) {
+        markTruncated();
+      }
       return {
         name: item.name,
         message: item.message,
@@ -115,19 +144,21 @@ export function shapePayload(
 
     if (typeof item === "object") {
       if (seen.has(item)) {
+        markTruncated();
         return "[circular]";
       }
       seen.add(item);
 
       const output: Record<string, unknown> = {};
-      let keyCount = 0;
-      for (const key in item as Record<string, unknown>) {
-        if (!Object.hasOwn(item, key)) {
-          continue;
-        }
-        output[key] = visit((item as Record<string, unknown>)[key], remainingDepth - 1, seen);
-        keyCount++;
-        if (budget.exhausted || keyCount >= maxObjectKeys) {
+      const record = item as Record<string, unknown>;
+      const keys = Object.keys(record);
+      const limit = Math.min(keys.length, maxObjectKeys);
+      if (keys.length > limit) {
+        markTruncated();
+      }
+      for (const key of keys.slice(0, limit)) {
+        output[key] = visit(record[key], remainingDepth - 1, seen);
+        if (budget.exhausted) {
           break;
         }
       }
@@ -146,19 +177,47 @@ export function shapePayload(
         maxStringLength: maxString,
         maxArrayItems,
         maxObjectKeys,
+        preserveMedia: options.preserveMedia,
       });
 }
 
-export function safeSerialize(value: unknown, maxLength = getLimits().maxToolPayload): string {
-  try {
-    return truncate(JSON.stringify(shapePayload(value, { maxString: maxLength }), null, 2), maxLength);
-  } catch {
-    return `[unserializable ${typeof value}]`;
-  }
+export type PayloadBytesState = "available" | "truncated" | "unknown" | "absent";
+
+export interface PreparedToolPayload {
+  value?: unknown;
+  bytes?: number;
+  bytesState: PayloadBytesState;
 }
 
-export function estimatePayloadBytes(value: unknown, maxLength = getLimits().maxToolPayload): number {
-  return new TextEncoder().encode(safeSerialize(value, maxLength)).length;
+export function prepareToolPayload(
+  value: unknown,
+  maxLength = getLimits().maxToolPayload,
+): PreparedToolPayload {
+  if (value === undefined) {
+    return { bytesState: "absent" };
+  }
+
+  let wasTruncated = false;
+  try {
+    const shaped = shapePayload(value, {
+      maxString: maxLength,
+      onTruncate: () => {
+        wasTruncated = true;
+      },
+    });
+    const serialized = JSON.stringify(shaped, null, 2);
+    if (serialized === undefined) {
+      return { value: shaped, bytesState: "unknown" };
+    }
+    const bounded = truncate(serialized, maxLength);
+    return {
+      value: shaped,
+      bytes: new TextEncoder().encode(bounded).length,
+      bytesState: wasTruncated || bounded !== serialized ? "truncated" : "available",
+    };
+  } catch {
+    return { value: `[unserializable ${typeof value}]`, bytesState: "unknown" };
+  }
 }
 
 export function extractTextContent(content: unknown, maxLength?: number): string | undefined {
@@ -325,8 +384,7 @@ export function getToolInput(event: Record<string, unknown>): unknown {
     event.args ??
     event.arguments ??
     event.params ??
-    (event.call && typeof event.call === "object" ? (event.call as Record<string, unknown>).input : undefined) ??
-    event
+    (event.call && typeof event.call === "object" ? (event.call as Record<string, unknown>).input : undefined)
   );
 }
 
@@ -403,7 +461,7 @@ export function extractModelParameters(payload: unknown): Record<string, string 
   ]) {
     const value = record[key];
     if (typeof value === "string" || typeof value === "number") {
-      params[key] = value;
+      params[key] = typeof value === "string" ? redactString(value) : value;
     }
   }
 
@@ -455,8 +513,19 @@ const CACHE_WRITE_1H_KEY = "input_cache_creation_1h";
  * breakdown; everything else stays on the TTL-agnostic key so dashboards and
  * custom model prices keyed on it keep working.
  */
-function splitCacheWrite(cacheWrite: number, cacheWrite1h: number): Record<string, number> {
-  if (!cacheWrite) {
+function extractUsageCount(usage: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (const key of keys) {
+    if (!Object.hasOwn(usage, key)) continue;
+    const value = usage[key];
+    if (typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function splitCacheWrite(cacheWrite: number | undefined, cacheWrite1h: number): Record<string, number> {
+  if (cacheWrite === undefined) {
     return {};
   }
 
@@ -520,9 +589,9 @@ export function extractUsage(
   const input = Number(usage.input ?? usage.inputTokens ?? usage.prompt_tokens ?? usage.promptTokens ?? 0);
   const output = Number(usage.output ?? usage.outputTokens ?? usage.completion_tokens ?? usage.completionTokens ?? 0);
   const total = Number(usage.total ?? usage.totalTokens ?? usage.total_tokens ?? input + output);
-  const cacheRead = Number(usage.cacheRead ?? usage.cache_read ?? usage.cachedTokens ?? 0);
-  const cacheWrite = Number(usage.cacheWrite ?? usage.cache_write ?? 0);
-  const cacheWrite1h = Number(usage.cacheWrite1h ?? usage.cache_write_1h ?? 0);
+  const cacheRead = extractUsageCount(usage, ["cacheRead", "cache_read", "cachedTokens"]);
+  const cacheWrite = extractUsageCount(usage, ["cacheWrite", "cache_write"]);
+  const cacheWrite1h = extractUsageCount(usage, ["cacheWrite1h", "cache_write_1h"]) ?? 0;
   const reasoning = Number(
     usage.reasoning ?? usage.reasoningTokens ?? usage.reasoning_tokens ?? usage.thoughtsTokenCount ?? 0,
   );
@@ -531,7 +600,7 @@ export function extractUsage(
     input,
     ...splitReasoning(output, reasoning, options.splitReasoningTokens),
     total,
-    ...(cacheRead ? { [CACHE_READ_KEY]: cacheRead } : {}),
+    ...(cacheRead !== undefined ? { [CACHE_READ_KEY]: cacheRead } : {}),
     ...splitCacheWrite(cacheWrite, cacheWrite1h),
   };
 }
@@ -548,11 +617,11 @@ export function extractCacheMetrics(messageOrEvent: Record<string, unknown>): {
       : undefined)) as Record<string, unknown> | undefined;
   if (!usage || typeof usage !== "object") return undefined;
 
-  const uncachedInputTokens = Number(
-    usage.input ?? usage.inputTokens ?? usage.prompt_tokens ?? usage.promptTokens ?? 0,
-  );
-  const cacheReadTokens = Number(usage.cacheRead ?? usage.cache_read ?? usage.cachedTokens ?? 0);
-  const cacheWriteTokens = Number(usage.cacheWrite ?? usage.cache_write ?? 0);
+  const uncachedInputTokens = extractUsageCount(
+    usage, ["input", "inputTokens", "prompt_tokens", "promptTokens"],
+  ) ?? 0;
+  const cacheReadTokens = extractUsageCount(usage, ["cacheRead", "cache_read", "cachedTokens"]) ?? 0;
+  const cacheWriteTokens = extractUsageCount(usage, ["cacheWrite", "cache_write"]) ?? 0;
   const denominator = uncachedInputTokens + cacheReadTokens;
   return {
     cacheReadTokens,

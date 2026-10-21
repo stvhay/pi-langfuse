@@ -9,6 +9,7 @@ export interface RedactOptions {
   maxArrayItems: number;
   maxObjectKeys: number;
   maxStringLength: number;
+  preserveMedia: boolean;
   /** When false, absolute filesystem paths are emitted verbatim instead of `[PATH_HASH:...]`. */
   redactPaths: boolean;
 }
@@ -26,9 +27,18 @@ function defaultOptions(): RedactOptions {
     maxArrayItems: limits.maxArrayItems,
     maxObjectKeys: limits.maxObjectKeys,
     maxStringLength: limits.maxString,
+    preserveMedia: false,
     redactPaths: !(state.config?.capturePolicy?.capturePaths ?? false),
   };
 }
+
+const MEDIA_DATA_URI_CANDIDATE_RE = /(?<![A-Za-z0-9])data:[^,\s"\\)}\]]*(?:,[^\s"'\\)}\]]*)?/gi;
+const MIME_TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const SAFE_MEDIA_TYPE_RE = new RegExp(`^${MIME_TOKEN}/${MIME_TOKEN}$`);
+const BASE64_VALUE_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}(?:==)?|[A-Za-z0-9+/]{3}=?)?$/;
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+export const MALFORMED_MEDIA_DATA_URI = "[malformed media data URI]";
+export const OMITTED_MEDIA_DATA_URI = "[media data URI omitted]";
 
 const SECRET_ASSIGNMENT_RE =
   /\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASS|API[_-]?KEY|PRIVATE[_-]?KEY|AUTH|COOKIE)[A-Z0-9_]*)\s*=\s*([^\s"'`]+)/gi;
@@ -45,19 +55,14 @@ export function hashPath(path: string): string {
   return `[PATH_HASH:${createHash("sha256").update(path).digest("hex").slice(0, 12)}]`;
 }
 
-function truncate(value: string, maxStringLength: number): string {
-  return value.length > maxStringLength ? `${value.slice(0, maxStringLength)}... [truncated]` : value;
-}
-
-export function redactString(value: string, options: Partial<RedactOptions> = {}): string {
-  const merged = { ...defaultOptions(), ...options };
-  const secretsRedacted = truncate(value, merged.maxStringLength)
+function redactSensitiveText(value: string, redactPaths = true): string {
+  const secretsRedacted = value
     .replace(PRIVATE_KEY_RE, REDACTED)
     .replace(BEARER_RE, REDACTED)
     .replace(KNOWN_TOKEN_RE, REDACTED)
     .replace(SECRET_ASSIGNMENT_RE, (_match, key: string) => `${key}=${REDACTED}`);
 
-  if (!merged.redactPaths) {
+  if (!redactPaths) {
     return secretsRedacted;
   }
 
@@ -65,6 +70,72 @@ export function redactString(value: string, options: Partial<RedactOptions> = {}
     const envSuffix = path.match(/([/\\]\.env(?:\.[A-Za-z0-9_-]+)?)$/)?.[1];
     return `${hashPath(envSuffix ? path.slice(0, -envSuffix.length) : path)}${envSuffix ?? ""}`;
   });
+}
+
+function hasValidBase64Encoding(value: string): boolean {
+  if (!value || !BASE64_VALUE_RE.test(value)) {
+    return false;
+  }
+
+  const unpadded = value.replace(/=+$/, "");
+  const remainder = unpadded.length % 4;
+  const finalIndex = BASE64_ALPHABET.indexOf(unpadded.at(-1) ?? "");
+  return remainder === 0
+    || (remainder === 2 && (finalIndex & 0b1111) === 0)
+    || (remainder === 3 && (finalIndex & 0b11) === 0);
+}
+
+export function isLangfuseMediaDataUri(value: string): boolean {
+  const separator = ";base64,";
+  const separatorIndex = value.indexOf(separator);
+  if (!value.startsWith("data:") || separatorIndex < 6) {
+    return false;
+  }
+
+  const mediaType = value.slice(5, separatorIndex);
+  const encoded = value.slice(separatorIndex + separator.length);
+  return SAFE_MEDIA_TYPE_RE.test(mediaType)
+    && hasValidBase64Encoding(encoded)
+    && redactSensitiveText(value) === value;
+}
+
+export function mapMediaDataUriSegments(
+  value: string,
+  replaceMedia: (media: string) => string,
+  replaceText: (text: string) => string = (text) => text,
+): string {
+  let output = "";
+  let offset = 0;
+  let matched = false;
+
+  for (const match of value.matchAll(MEDIA_DATA_URI_CANDIDATE_RE)) {
+    matched = true;
+    output += replaceText(value.slice(offset, match.index));
+    output += isLangfuseMediaDataUri(match[0])
+      ? replaceMedia(match[0])
+      : MALFORMED_MEDIA_DATA_URI;
+    offset = match.index + match[0].length;
+  }
+
+  return matched ? output + replaceText(value.slice(offset)) : replaceText(value);
+}
+
+function truncate(value: string, maxStringLength: number): string {
+  return value.length > maxStringLength ? `${value.slice(0, maxStringLength)}... [truncated]` : value;
+}
+
+export function redactString(value: string, options: Partial<RedactOptions> = {}): string {
+  if (value === MALFORMED_MEDIA_DATA_URI || value === OMITTED_MEDIA_DATA_URI) {
+    return value;
+  }
+  const merged = { ...defaultOptions(), ...options };
+  const redactText = (text: string) => truncate(redactSensitiveText(text, merged.redactPaths), merged.maxStringLength);
+
+  return mapMediaDataUriSegments(
+    value,
+    merged.preserveMedia ? (media) => media : () => OMITTED_MEDIA_DATA_URI,
+    redactText,
+  );
 }
 
 function visit(value: unknown, options: RedactOptions, depth: number, seen: WeakSet<object>): unknown {

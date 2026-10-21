@@ -4,6 +4,7 @@ export interface CapturePolicy {
   readonly captureInputs: boolean;
   readonly captureOutputs: boolean;
   readonly captureToolIo: boolean;
+  readonly captureToolIoBytes: boolean;
   readonly captureSystemPrompt: boolean;
   readonly captureCwd: boolean;
   readonly captureSourceMetadata: boolean;
@@ -46,6 +47,7 @@ const PRESETS: Record<PrivacyPreset, CapturePolicy> = {
     captureInputs: false,
     captureOutputs: false,
     captureToolIo: false,
+    captureToolIoBytes: false,
     captureSystemPrompt: false,
     captureCwd: false,
     captureSourceMetadata: false,
@@ -55,6 +57,7 @@ const PRESETS: Record<PrivacyPreset, CapturePolicy> = {
     captureInputs: true,
     captureOutputs: false,
     captureToolIo: false,
+    captureToolIoBytes: false,
     captureSystemPrompt: false,
     captureCwd: false,
     captureSourceMetadata: false,
@@ -64,6 +67,7 @@ const PRESETS: Record<PrivacyPreset, CapturePolicy> = {
     captureInputs: true,
     captureOutputs: true,
     captureToolIo: false,
+    captureToolIoBytes: false,
     captureSystemPrompt: false,
     captureCwd: false,
     captureSourceMetadata: false,
@@ -73,6 +77,7 @@ const PRESETS: Record<PrivacyPreset, CapturePolicy> = {
     captureInputs: true,
     captureOutputs: true,
     captureToolIo: true,
+    captureToolIoBytes: true,
     captureSystemPrompt: true,
     captureCwd: true,
     captureSourceMetadata: false,
@@ -84,6 +89,7 @@ const FLAG_TO_FIELD = {
   LANGFUSE_CAPTURE_INPUTS: "captureInputs",
   LANGFUSE_CAPTURE_OUTPUTS: "captureOutputs",
   LANGFUSE_CAPTURE_TOOL_IO: "captureToolIo",
+  LANGFUSE_CAPTURE_TOOL_IO_BYTES: "captureToolIoBytes",
   LANGFUSE_CAPTURE_SYSTEM_PROMPT: "captureSystemPrompt",
   LANGFUSE_CAPTURE_CWD: "captureCwd",
   LANGFUSE_CAPTURE_SOURCE_METADATA: "captureSourceMetadata",
@@ -151,6 +157,7 @@ function redactMetadata(metadata: Record<string, unknown> | undefined, policy: C
 export function applyCapturePolicy(
   payload: RawTelemetryPayload,
   policy: CapturePolicy = createCapturePolicy(),
+  options: { preserveInputMedia?: boolean } = {},
 ): CapturedTelemetryPayload {
   const redactOptions = redactOptionsFor(policy);
   const captured: CapturedTelemetryPayload = {
@@ -158,7 +165,7 @@ export function applyCapturePolicy(
   };
 
   if (policy.captureInputs && "input" in payload) {
-    captured.input = redactValue(payload.input, redactOptions);
+    captured.input = redactValue(payload.input, { ...redactOptions, preserveMedia: options.preserveInputMedia });
   }
   if (policy.captureOutputs && "output" in payload) {
     captured.output = redactValue(payload.output, redactOptions);
