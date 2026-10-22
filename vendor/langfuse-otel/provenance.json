@@ -1,0 +1,29 @@
+{
+  "upstream": {
+    "repository": "https://github.com/langfuse/langfuse-js",
+    "tag": "v6.0.1",
+    "commit": "d979228b7b4d55a5334d49600e99d2d36cae4add",
+    "package": "@langfuse/otel",
+    "version": "6.0.1",
+    "npmIntegrity": "sha512-ANYEd/+E7cwQLMgmRguiJArYuNN/eNWzBvKRhxY6Pz1OKKHtmUIKxxi/2Hfgs9FRQh1lNOgiW1LmIujorIoxJQ=="
+  },
+  "sourceSha256": {
+    "packages/otel/src/MediaService.ts": "7f7b5d085c35a8a1f841e2e8d064e41cc6fdcfb21f3b8b76524816a57c699c23",
+    "packages/otel/src/headers.ts": "37f23056ffc92bc5c6124a1105b2f8d3a354766fa5c54fabf85c485c707372c5",
+    "packages/otel/src/index.ts": "8d551aeeee970611755b5764eace3e5db3b5fe85116f4f3c84bc8c06940d8e3c",
+    "packages/otel/src/size-limited-span-exporter.ts": "08abaec59ec7764f3688cf51e98db4dc321915cf3b06e4cbce8901ad9e3931bd",
+    "packages/otel/src/span-filter.ts": "02f7f837a190e03892db6456151d8b08b70f4352ba21901e00caed11a487f44a",
+    "packages/otel/src/span-processor.ts": "1cc8b16910026f89a53ce42eb079b8af4e99a526b881d2193b7c4b124c5145e1",
+    "packages/core/src/mediaUpload.ts": "abef972ac9ed9ed8428707dc04a4c070cbfcf31f057ff6e700ddf072ff041940",
+    "packages/core/src/api/core/fetcher/requestWithRetries.ts": "320909e2bac31374d3656aed7cb7025ed32a0857dc0bba34c8294b367f8ecd88"
+  },
+  "changes": [
+    "Use @opentelemetry/sdk-trace 3 instead of sdk-trace-base 2.",
+    "Pass exporter in SimpleSpanProcessor/BatchSpanProcessor options objects.",
+    "Align peer metadata and engine requirement with tested OTel 3 packages.",
+    "Port the MIT core media uploader and HTTP retry-delay policy with an optional owning-runtime AbortSignal covering allocation, PUT, status PATCH and retry waits; preserve upload headers, media identity and retry counts; omit private error details from diagnostics.",
+    "Use a narrow two-endpoint media API transport typed against genuine core DTOs, with owned request/body timeout cleanup instead of the core makeRequest rejection-timer leak.",
+    "After media extraction, flush ready spans concurrently with blob uploads; shutdown still waits for both before closing its exporter."
+  ],
+  "licenseSha256": "5db8f31d3c08f984dd8ded9ace8b8ee3906d727619212956efe85a08411d8c1e"
+}

@@ -34,9 +34,6 @@ test("test command does not hang when direct Langfuse flush stalls", async () =>
   const runtime: LangfuseRuntime = {
     startObservation: () => makeObservation(),
     propagateAttributes: (_params, fn) => fn(),
-    scoreClient: {
-      flush: never,
-    },
     tracerProvider: {
       forceFlush: never,
     },

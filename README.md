@@ -7,6 +7,11 @@
 
 Langfuse observability extension for [Pi Coding Agent](https://github.com/earendil-works/pi-coding-agent). It sends complete Pi runs to [Langfuse](https://langfuse.com) so the prompt, agent workflow, LLM generations, tool calls, final response, usage, cost, and health scores appear in one trace.
 
+> **Maintained pi-setup build:** this branch targets Langfuse v4.59.0+ with
+> Langfuse 6 and a source-maintained OTel 3 port. It is not the published npm
+> 1.7.0 release. The upstream quick-start commands below do not install these
+> changes; managed delivery belongs to the parent pi-setup repository.
+
 ## What This Adds to Pi
 
 - One Langfuse trace per user prompt, grouped by Pi session.
@@ -14,13 +19,13 @@ Langfuse observability extension for [Pi Coding Agent](https://github.com/earend
 - Final assistant output capture, tool error visibility, and trace-level scores.
 - Privacy controls for inputs, outputs, tool I/O, system prompt, and cwd.
 - Secret redaction and local path hashing before upload.
-- Capability-gated REST fallback for self-hosted Langfuse setups that expose the legacy trace API when OTel spans arrive but traces do not materialize. Langfuse v4 `events_only` deployments use OTel without legacy fallback ingestion.
+- V4 OTLP trace delivery with bounded, sanitized retries and explicit acknowledgement failures. No legacy trace visibility polling or trace/observation REST fallback.
 
 ## Prerequisites
 
-- **Node.js** >= 22
+- **Node.js** >= 22.15, plus the installed Pi host's own Node requirement
 - **Pi Coding Agent** installed and configured
-- A **Langfuse** account ([cloud](https://cloud.langfuse.com) or self-hosted)
+- **Langfuse Cloud** or self-hosted **Langfuse >=4.59.0** (not server v3)
 
 ## Quick Start
 
@@ -47,6 +52,13 @@ Langfuse observability extension for [Pi Coding Agent](https://github.com/earend
 ## Configuration
 
 Langfuse API keys are available in **Langfuse Cloud** -> **Settings** -> **API Keys**.
+
+Paths below assume the default agent directory, `~/.pi/agent`. Setting
+`PI_CODING_AGENT_DIR` selects another directory (including `~/...`); saved config
+then lives at `<agentDir>/pi-langfuse/config.json`, without falling back to home
+credentials. Managed pi-setup delivery loads registration and quality ports from
+the same verified, content-addressed release; its native package auto-registration
+is disabled. See [Development Guide](./DEVELOPMENT.md#isolated-managed-release).
 
 ### Method 1: Interactive setup
 
@@ -165,26 +177,45 @@ defaults shown above. To capture a very large system prompt or big tool
 payloads in full, raise or disable the relevant limit (e.g.
 `PI_LANGFUSE_MAX_STRING_LENGTH=off`).
 
-Scores and REST fallback share a hard **3,000,000-byte request ceiling**, including
-the JSON envelope. The upstream splitter preserves event order. An individually
-oversized event reports a 413-shaped error without blocking later events. Score
-retries retain both score IDs and ingestion envelope IDs after partial delivery.
+Score arrays and sanitized OTLP retries share a hard **3,000,000-byte request
+ceiling**, including their complete JSON envelopes. Ordered splitting preserves
+later valid entries when one is oversized. Primary OTLP requests use
+`LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES`, capped at 64 MiB; request limits measure
+uncompressed UTF-8 bytes, even when gzip is used.
+
+Scores use `/api/public/scores` with custom SDK identification. Retry snapshots
+retain both score ID and timestamp, and accepted chunks are removed before a
+failed suffix is retried. Partial rejections and malformed acknowledgements are
+reported without automatic replay. HTTP `Retry-After` also applies during
+shutdown; a deferred score is not silently reported as delivered.
 
 ```bash
 export PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES=3000000  # may lower, never raise, the hard ceiling
-export PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES=33554432  # optional whole-payload skip threshold
+export PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES=33554432  # optional total OTLP retry-retention ceiling
 ```
 
-There is **no default total-size skip** in this vendor build: the shutdown deadline
-bounds delivery, while byte-safe chunks can carry large aggregate traces. Setting
-an explicit total threshold opts into skipping larger fallback payloads with a warning.
+There is **no default total-size skip** in this maintained build: the shutdown
+deadline bounds delivery, while byte-safe chunks can carry large aggregate traces.
+The historical `MAX_FALLBACK_TOTAL_BYTES` setting now limits retained OTLP retries,
+not primary capture. Exceeding an explicit ceiling suppresses retries with a
+reported failure, never a false successful flush.
+
+Transport acknowledgement, not delayed trace visibility, controls retries. Whole
+runtime shutdown shares an abort/deadline with media allocation, upload, status
+PATCH, response-body reads and backoff. Ready traces flush independently of stalled
+media. This proves bounded local transport behavior, not backend persistence or
+historical project completeness.
 
 ### Vendor capture and quality contracts
 
 Complete, valid media data URIs survive finite string caps only on captured generation
-inputs sent through OTel media extraction. Other fields and the REST fallback replace
-media with omission markers; malformed candidates receive a bounded error marker.
-Ordinary text is redacted before truncation. REST fallback never invents media references.
+inputs sent through OTel media extraction. Other capture fields and sanitized
+OTLP retry snapshots replace media with omission markers; malformed candidates
+receive a bounded error marker. Ordinary text is redacted before truncation.
+Retries never invent media references. Root IO comes from the logical root
+observation; the compatibility `setTraceIO` alias also targets that root when
+called on a child. Stopped runtime handles cannot create observations in a
+replacement project.
 
 `LANGFUSE_CAPTURE_TOOL_IO_BYTES` controls bounded UTF-8 tool payload byte metadata
 independently of tool IO capture. It defaults to true only in `full-debug`. Metadata
@@ -195,6 +226,16 @@ tool IO never exposes error details in status messages.
 `createServiceEvidencePort`. Capture returns explicit completeness and gaps; service
 reads enforce query bounds, pagination limits, cancellation, and incomplete-response
 reporting. These ports provide evidence only, not execution or approval authority.
+
+Trace and observation reads target Langfuse v4.59.0+ through Observations v2, with
+explicit field groups and cursor pagination. `limit` bounds observations scanned
+(maximum 100), so grouped trace results may contain fewer rows. No trace totals are
+inferred from observation counts. IO is decoded once; null, absent values, and zero
+usage stay distinct. Trace IO and metadata come only from a physical root or a single
+logical application root, never from arbitrary children. Missing/ambiguous roots,
+conflicting orphan session context, truncated scans, and non-advancing cursors produce
+explicit gaps. Each query keeps its original connection configuration, including
+self-hosted URL prefixes.
 
 Cache usage uses canonical Langfuse keys only. Explicit zero remains zero; missing or
 invalid cache counts remain absent. Valid secondary aliases may replace invalid primary
@@ -396,7 +437,9 @@ pi install npm:pi-langfuse
 
 ## Development Docs
 
-Development setup, source installation, runtime architecture, trace model, tracked fields, and validation steps are documented in [DEVELOPMENT.md](./DEVELOPMENT.md) and [DEVELOPMENT_CN.md](./DEVELOPMENT_CN.md).
+[DEVELOPMENT.md](./DEVELOPMENT.md) documents the maintained toolchain, compatibility
+ports, isolated release, runtime architecture, and validation. The Chinese guides
+retain upstream reference material; use the English guide for maintained-build differences.
 
 ## License
 

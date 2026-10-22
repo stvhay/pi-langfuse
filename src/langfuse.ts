@@ -1,16 +1,12 @@
-import type { LangfuseRuntime, LangfuseScoreClient, PendingScore } from "./types.js";
+import type { LangfuseRuntime, PendingScore } from "./types.js";
 import { state } from "./state.js";
-import { randomUUID } from "node:crypto";
-import { redactValue } from "./redaction.js";
+import { deliverScoreQueue } from "./score-delivery.js";
 
 let runtime: LangfuseRuntime | null = null;
 let registeredContextManager: OtelContextManager | null = null;
 const activeSessions = new Set<string>();
 let lastRuntimeError: { scope: string; message: string; timestamp: Date } | null = null;
 
-type FallbackObservationType = "SPAN" | "GENERATION";
-type LegacyTraceApiCapability = "supported" | "unsupported";
-type TraceVisibility = "visible" | "missing" | "legacy-api-unsupported" | "unknown";
 
 interface OtelContextManager {
   enable(): OtelContextManager;
@@ -23,67 +19,20 @@ interface OtelContextApi {
 
 type AsyncHooksContextManagerCtor = new () => OtelContextManager;
 
-interface RestFallbackTrace {
-  id: string;
-  timestamp: string;
-  name: string;
-  input?: unknown;
-  output?: unknown;
-  sessionId?: string;
-  userId?: string;
-  metadata?: Record<string, unknown>;
-}
-
-interface RestFallbackObservation {
-  id: string;
-  traceId: string;
-  type: FallbackObservationType;
-  name: string;
-  startTime: string;
-  endTime?: string;
-  parentObservationId?: string;
-  input?: unknown;
-  output?: unknown;
-  metadata?: Record<string, unknown>;
-  model?: string;
-  modelParameters?: Record<string, string | number>;
-  usageDetails?: Record<string, number>;
-  costDetails?: Record<string, number>;
-  level?: "DEBUG" | "DEFAULT" | "WARNING" | "ERROR";
-  statusMessage?: string;
-  completionStartTime?: string;
-}
-
-interface RestFallbackStore {
-  trace?: RestFallbackTrace;
-  observations: RestFallbackObservation[];
-  observationById: Map<string, RestFallbackObservation>;
-  attempted: boolean;
-  legacyTraceApi?: LegacyTraceApiCapability;
-}
-
-const OTEL_VISIBILITY_TIMEOUT_MS = 1_500;
-const OTEL_VISIBILITY_POLL_INTERVAL_MS = 200;
 const DEFAULT_SHUTDOWN_STEP_TIMEOUT_MS = 2_000;
 const DEFAULT_SCORE_SHUTDOWN_TIMEOUT_MS = 2_000;
 const DEFAULT_LANGFUSE_REQUEST_TIMEOUT_SECONDS = 5;
 const DEFAULT_SCORE_FLUSH_AT = 10;
 const DEFAULT_SCORE_FLUSH_INTERVAL_MS = 1_000;
 const MAX_SCORE_QUEUE_SIZE = 100_000;
-const MAX_SCORE_BATCH_SIZE = 100;
-// Shared hard bound for scores and REST fallback, including the JSON envelope.
+// Shared hard bound for score arrays and sanitized OTLP retries, including envelopes.
 const MAX_INGESTION_REQUEST_BYTES = 3_000_000;
 const DEFAULT_MAX_INGESTION_BATCH_BYTES = MAX_INGESTION_REQUEST_BYTES;
-// Preserve delivery by default; an operator can opt into a total-size skip.
+// Preserve retry delivery by default; operators may cap retained retry bytes.
 // Shutdown remains deadline-bounded regardless of total payload size.
-const DEFAULT_MAX_FALLBACK_TOTAL_BYTES = Number.POSITIVE_INFINITY;
-const scoreEventIds = new WeakMap<PendingScore, string>();
+const DEFAULT_MAX_RETRY_TOTAL_BYTES = Number.POSITIVE_INFINITY;
 
 let shutdownStepTimeoutMs = DEFAULT_SHUTDOWN_STEP_TIMEOUT_MS;
-
-function nowIso() {
-  return new Date().toISOString();
-}
 
 function resolvePositiveEnvNumber(name: string, fallback: number, integer = false): number {
   const parsed = Number(process.env[name]);
@@ -108,27 +57,12 @@ function getMaxIngestionBatchBytes(): number {
   ));
 }
 
-function getMaxFallbackTotalBytes(): number {
+function getMaxRetryTotalBytes(): number {
   return resolvePositiveEnvNumber(
     "PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES",
-    DEFAULT_MAX_FALLBACK_TOTAL_BYTES,
+    DEFAULT_MAX_RETRY_TOTAL_BYTES,
     true,
   );
-}
-
-function delay(ms: number, signal?: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason);
-      return;
-    }
-
-    const timeout = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => {
-      clearTimeout(timeout);
-      reject(signal.reason);
-    }, { once: true });
-  });
 }
 
 function debugLog(message: string) {
@@ -231,7 +165,7 @@ function getRuntimeConfig(rt: LangfuseRuntime) {
   return rt.runtimeConfig ?? state.config;
 }
 
-function ingestionHeaders(rt: LangfuseRuntime): Record<string, string> {
+function scoreHeaders(rt: LangfuseRuntime): Record<string, string> {
   const config = getRuntimeConfig(rt);
   if (!config) {
     throw new Error("Langfuse runtime config is unavailable");
@@ -241,133 +175,24 @@ function ingestionHeaders(rt: LangfuseRuntime): Record<string, string> {
   return {
     Authorization: `Basic ${auth}`,
     "Content-Type": "application/json",
+    "x-langfuse-sdk-name": "pi-langfuse",
+    "x-langfuse-sdk-version": "1.7.0",
+    "x-langfuse-public-key": config.publicKey,
   };
 }
 
-async function ingestBatch(
-  rt: LangfuseRuntime,
-  batch: unknown[],
-  signal: AbortSignal,
-  continueAfterFailure = false,
-): Promise<unknown[]> {
+async function flushPendingScores(rt: LangfuseRuntime, signal: AbortSignal): Promise<void> {
+  if (!rt.pendingScores?.length) return;
   const config = getRuntimeConfig(rt);
   if (!config) throw new Error("Langfuse runtime config is unavailable");
-  const maxBytes = getMaxIngestionBatchBytes();
-  const errors: unknown[] = [];
-  const accepted = batch.filter((event, index) => {
-    const bytes = serializedBytes({ batch: [event] });
-    if (bytes <= maxBytes) return true;
-    const id = event && typeof event === "object" && typeof (event as { id?: unknown }).id === "string"
-      ? (event as { id: string }).id : `batch[${index}]`;
-    errors.push({
-      id, status: 413,
-      message: `Langfuse ingestion event at batch index ${index} exceeds the ${maxBytes.toLocaleString("en-US")} byte request ceiling (${bytes.toLocaleString("en-US")} request bytes)`,
-    });
-    return false;
+  await deliverScoreQueue(rt.pendingScores, {
+    url: `${config.host.replace(/\/$/, "")}/api/public/scores`,
+    headers: scoreHeaders(rt), maxBytes: getMaxIngestionBatchBytes(), signal, retry: rt,
+    onError(error) {
+      rememberRuntimeError("score delivery", error);
+      console.warn("📊 Langfuse: Score delivery failed", error);
+    },
   });
-
-  // Use the upstream splitter for every ingestion path, including scores.
-  for (const chunk of splitIngestionBatch(accepted, maxBytes)) {
-    signal.throwIfAborted();
-    try {
-      const response = await fetch(`${config.host.replace(/\/$/, "")}/api/public/ingestion`, {
-        method: "POST",
-        headers: ingestionHeaders(rt),
-        body: JSON.stringify({ batch: chunk }),
-        signal,
-      });
-      if (!response.ok) throw new Error(`Langfuse ingestion failed with HTTP ${response.status}`);
-      const text = await response.text();
-      if (text) {
-        const body = JSON.parse(text) as { errors?: unknown[] };
-        if (Array.isArray(body.errors)) errors.push(...body.errors);
-      }
-    } catch (error) {
-      if (!continueAfterFailure || signal.aborted) throw error;
-      errors.push(error instanceof Error ? error.message : String(error));
-    }
-  }
-  return errors;
-}
-
-function scoreEventId(score: PendingScore): string {
-  const existing = scoreEventIds.get(score);
-  if (existing) return existing;
-  const id = randomUUID();
-  scoreEventIds.set(score, id);
-  return id;
-}
-
-function serializedBytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
-
-/**
- * Split an ingestion event list into chunks whose serialized request bodies each
- * stay under `maxBytes`. Each chunk, when wrapped as `{ batch: chunk }`, matches
- * the measurement exactly because entries are serialized individually and joined
- * with single commas inside the `{"batch":[...]}` envelope.
- */
-export function splitIngestionBatch(entries: unknown[], maxBytes: number): unknown[][] {
-  const serialized = entries.map((entry) => JSON.stringify(entry));
-  const envelopeBytes = Buffer.byteLength('{"batch":[]}');
-  const chunks: unknown[][] = [];
-  let chunk: unknown[] = [];
-  let chunkBytes = envelopeBytes;
-
-  for (let index = 0; index < serialized.length; index++) {
-    const entryBytes = Buffer.byteLength(serialized[index], "utf8");
-    const separators = chunk.length > 0 ? 1 : 0;
-    const projectedBytes = chunkBytes + entryBytes + separators;
-    if (chunk.length > 0 && projectedBytes > maxBytes) {
-      chunks.push(chunk);
-      chunk = [];
-      chunkBytes = envelopeBytes;
-    }
-    chunk.push(entries[index]);
-    chunkBytes += entryBytes + (chunk.length > 1 ? 1 : 0);
-  }
-  if (chunk.length > 0) {
-    chunks.push(chunk);
-  }
-  return chunks;
-}
-
-async function flushPendingScores(rt: LangfuseRuntime, signal: AbortSignal): Promise<void> {
-  const pendingScores = rt.pendingScores;
-  if (!pendingScores || pendingScores.length === 0) {
-    return;
-  }
-
-  while (pendingScores.length > 0) {
-    const scores = pendingScores.slice(0, MAX_SCORE_BATCH_SIZE);
-    for (const score of scores) {
-      score.id ??= randomUUID();
-    }
-    try {
-      const errors = await ingestBatch(
-        rt,
-        scores.map((score) => ({
-          type: "score-create",
-          id: scoreEventId(score),
-          timestamp: nowIso(),
-          body: score,
-        })),
-        signal,
-      );
-      pendingScores.splice(0, scores.length);
-      if (errors.length > 0) {
-        rememberRuntimeError("score ingestion", new Error(JSON.stringify(errors)));
-        console.warn("📊 Langfuse: Score ingestion reported errors", errors);
-      }
-    } catch (error) {
-      if ((error as { name?: string }).name !== "AbortError") {
-        rememberRuntimeError("score ingestion", error);
-        console.warn("📊 Langfuse: Failed to flush scores", error);
-      }
-      return;
-    }
-  }
 }
 
 function clearScoreFlushTimer(rt: LangfuseRuntime) {
@@ -390,7 +215,10 @@ function scheduleScoreFlush(rt: LangfuseRuntime) {
   rt.scoreFlushTimer = setTimeout(() => {
     rt.scoreFlushTimer = undefined;
     void startScoreFlush(rt);
-  }, rt.scoreFlushIntervalMs ?? DEFAULT_SCORE_FLUSH_INTERVAL_MS);
+  }, Math.min(2_147_483_647, Math.max(
+    rt.scoreFlushIntervalMs ?? DEFAULT_SCORE_FLUSH_INTERVAL_MS,
+    (rt.scoreRetryNotBefore ?? 0) - Date.now(),
+  )));
   rt.scoreFlushTimer.unref?.();
 }
 
@@ -428,79 +256,6 @@ function stopScoreFlush(rt: LangfuseRuntime) {
   rt.scoreFlushController?.abort(
     new DOMException("Langfuse score flushing stopped", "AbortError"),
   );
-}
-
-function toIso(value: unknown): string | undefined {
-  if (!value) {
-    return undefined;
-  }
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  if (typeof value === "string") {
-    return value;
-  }
-  return undefined;
-}
-
-function mergeMetadata(current: Record<string, unknown> | undefined, next: Record<string, unknown> | undefined) {
-  return next ? { ...(current ?? {}), ...next } : current;
-}
-
-function prepareRestFallbackValue(value: unknown): unknown {
-  return redactValue(value);
-}
-
-function applyObservationUpdate(record: RestFallbackObservation, body: Record<string, unknown> | undefined) {
-  if (!body) {
-    return;
-  }
-
-  if ("input" in body) record.input = prepareRestFallbackValue(body.input);
-  if ("output" in body) record.output = prepareRestFallbackValue(body.output);
-  if ("metadata" in body && body.metadata && typeof body.metadata === "object") {
-    record.metadata = mergeMetadata(
-      record.metadata,
-      prepareRestFallbackValue(body.metadata) as Record<string, unknown>,
-    );
-  }
-  if (typeof body.model === "string") {
-    record.model = prepareRestFallbackValue(body.model) as string;
-  }
-  if (body.modelParameters && typeof body.modelParameters === "object") {
-    record.modelParameters = prepareRestFallbackValue(body.modelParameters) as Record<string, string | number>;
-  }
-  if (body.usageDetails && typeof body.usageDetails === "object") {
-    record.usageDetails = body.usageDetails as Record<string, number>;
-  }
-  if (body.costDetails && typeof body.costDetails === "object") {
-    record.costDetails = body.costDetails as Record<string, number>;
-  }
-  if (typeof body.level === "string") record.level = body.level as RestFallbackObservation["level"];
-  if (typeof body.statusMessage === "string") {
-    record.statusMessage = prepareRestFallbackValue(body.statusMessage) as string;
-  }
-  const completionStartTime = toIso(body.completionStartTime);
-  if (completionStartTime) record.completionStartTime = completionStartTime;
-}
-
-function applyTraceUpdate(store: RestFallbackStore, body: Record<string, unknown> | undefined) {
-  if (!store.trace || !body) {
-    return;
-  }
-
-  if ("input" in body) store.trace.input = prepareRestFallbackValue(body.input);
-  if ("output" in body) store.trace.output = prepareRestFallbackValue(body.output);
-  if ("metadata" in body && body.metadata && typeof body.metadata === "object") {
-    store.trace.metadata = mergeMetadata(
-      store.trace.metadata,
-      prepareRestFallbackValue(body.metadata) as Record<string, unknown>,
-    );
-  }
-}
-
-function observationType(asType?: string): FallbackObservationType {
-  return asType === "generation" ? "GENERATION" : "SPAN";
 }
 
 /**
@@ -564,10 +319,16 @@ function readPropagatedAttributes(observation: any): PropagatedAttributes {
     }
   }
 
-  const metadata: Record<string, string> = {};
+  const metadata: Record<string, unknown> = Object.create(null);
   for (const [key, value] of Object.entries(attributes)) {
     if (key.startsWith(OTEL_TRACE_METADATA_PREFIX) && typeof value === "string") {
-      metadata[key.slice(OTEL_TRACE_METADATA_PREFIX.length)] = value;
+      // SDK v6 stores JSON-encoded metadata, including strings. Decode before
+      // re-entering propagation so children do not accumulate JSON quoting.
+      try {
+        metadata[key.slice(OTEL_TRACE_METADATA_PREFIX.length)] = JSON.parse(value);
+      } catch {
+        // A foreign/malformed span attribute is not valid v6 propagated data.
+      }
     }
   }
   if (Object.keys(metadata).length > 0) {
@@ -577,302 +338,45 @@ function readPropagatedAttributes(observation: any): PropagatedAttributes {
   return propagated;
 }
 
-function wrapObservation(
-  observation: any,
-  store: RestFallbackStore,
-  name: string,
-  body: Record<string, unknown> | undefined,
-  asType?: string,
-  parentObservationId?: string,
-): any {
-  const id = observation.id || randomUUID();
-  const traceId = observation.traceId || store.trace?.id || randomUUID();
-  const metadata = body?.metadata && typeof body.metadata === "object" ? body.metadata as Record<string, unknown> : undefined;
-  const fallbackMetadata = prepareRestFallbackValue(metadata) as Record<string, unknown> | undefined;
-  const record: RestFallbackObservation = {
-    id,
-    traceId,
-    name,
-    type: observationType(asType),
-    startTime: nowIso(),
-    parentObservationId,
-    metadata: mergeMetadata(fallbackMetadata, asType && asType !== "generation" && asType !== "span" ? { langfuseObservationType: asType } : undefined),
-  };
-  applyObservationUpdate(record, body);
-
-  store.observations.push(record);
-  store.observationById.set(id, record);
-
-  if (!parentObservationId && !store.trace) {
-    const propagated = readPropagatedAttributes(observation);
-    store.trace = {
-      id: traceId,
-      timestamp: record.startTime,
-      name,
-      input: prepareRestFallbackValue(body?.input),
-      sessionId: propagated.sessionId
-        ?? (typeof fallbackMetadata?.sessionId === "string" ? fallbackMetadata.sessionId : state.currentSessionId || undefined),
-      userId: propagated.userId ?? state.config?.userId,
-      metadata: fallbackMetadata,
-    };
+function assertRuntimeActive(owner: LangfuseRuntime): void {
+  if (runtime !== owner || owner.otelDelivery?.signal.aborted) {
+    throw new Error("Cannot create observations on a stopped runtime");
   }
+}
 
+function wrapObservation(owner: LangfuseRuntime, observation: any, root = observation): any {
   return {
     ...observation,
-    id,
-    traceId,
+    id: observation.id,
+    traceId: observation.traceId,
     update(updateBody?: Record<string, unknown>) {
-      applyObservationUpdate(record, updateBody);
-      if (!parentObservationId) {
-        applyTraceUpdate(store, updateBody);
-      }
       const updated = observation.update(updateBody);
       return updated === observation ? this : updated;
     },
     end(endBody?: Record<string, unknown>) {
-      if (endBody && typeof endBody === "object") {
-        applyObservationUpdate(record, endBody);
-        if (!parentObservationId) {
-          applyTraceUpdate(store, endBody);
-        }
-      }
-      record.endTime = nowIso();
+      if (endBody && typeof endBody === "object") observation.update(endBody);
       return observation.end();
     },
     startObservation(childName: string, childBody?: Record<string, unknown>, options?: { asType?: string }) {
+      assertRuntimeActive(owner);
       const inherited = readPropagatedAttributes(observation);
       const fallbackSessionId = state.currentSessionId?.slice(0, 200);
-      if (!inherited.sessionId && fallbackSessionId) {
-        inherited.sessionId = fallbackSessionId;
-      }
-      const propagate = runtime?.propagateAttributes;
+      if (!inherited.sessionId && fallbackSessionId) inherited.sessionId = fallbackSessionId;
       const createChild = () => observation.startObservation(childName, childBody, options);
-      const createInheritingChild = propagate && Object.keys(inherited).length > 0
-        ? () => propagate(inherited, createChild)
+      const createInheritingChild = Object.keys(inherited).length > 0
+        ? () => owner.propagateAttributes(inherited, createChild)
         : createChild;
-      const child = runtime?.withRootContext
-        ? runtime.withRootContext(createInheritingChild)
+      const child = owner.withRootContext
+        ? owner.withRootContext(createInheritingChild)
         : createInheritingChild();
-      return wrapObservation(child, store, childName, childBody, options?.asType, id);
+      return wrapObservation(owner, child, root);
     },
+    // V4 trace IO belongs to the logical root observation, including when the
+    // compatibility alias is called on a child. Never invent a separate trace.
     setTraceIO(traceBody?: { input?: unknown; output?: unknown }) {
-      applyTraceUpdate(store, traceBody);
-      return observation.setTraceIO?.(traceBody);
+      return root.update(traceBody);
     },
   };
-}
-
-async function getLegacyTraceApiCapability(
-  rt: LangfuseRuntime,
-  store: RestFallbackStore,
-  signal: AbortSignal,
-): Promise<LegacyTraceApiCapability | undefined> {
-  if (store.legacyTraceApi) {
-    return store.legacyTraceApi;
-  }
-
-  const config = getRuntimeConfig(rt);
-  if (!config) {
-    return undefined;
-  }
-
-  try {
-    const response = await fetch(`${config.host.replace(/\/$/, "")}/api/public/traces?limit=1`, {
-      headers: ingestionHeaders(rt),
-      signal,
-    });
-    if (response.status === 404) {
-      store.legacyTraceApi = "unsupported";
-      return store.legacyTraceApi;
-    }
-    if (!response.ok) {
-      return undefined;
-    }
-    store.legacyTraceApi = "supported";
-    return store.legacyTraceApi;
-  } catch (error) {
-    if (signal.aborted) {
-      throw error;
-    }
-    return undefined;
-  }
-}
-
-async function getTraceVisibility(
-  rt: LangfuseRuntime,
-  store: RestFallbackStore,
-  traceId: string,
-  signal: AbortSignal,
-): Promise<TraceVisibility> {
-  const config = getRuntimeConfig(rt);
-  if (!config) {
-    return "unknown";
-  }
-
-  try {
-    const response = await fetch(
-      `${config.host.replace(/\/$/, "")}/api/public/traces/${encodeURIComponent(traceId)}`,
-      {
-        headers: ingestionHeaders(rt),
-        signal,
-      },
-    );
-    if (response.status === 404) {
-      const capability = await getLegacyTraceApiCapability(rt, store, signal);
-      if (capability === "supported") {
-        return "missing";
-      }
-      return capability === "unsupported" ? "legacy-api-unsupported" : "unknown";
-    }
-    if (!response.ok) {
-      return "unknown";
-    }
-    return "visible";
-  } catch (error) {
-    if (signal.aborted) {
-      throw error;
-    }
-    return "unknown";
-  }
-}
-
-async function waitForTraceVisibility(
-  rt: LangfuseRuntime,
-  store: RestFallbackStore,
-  traceId: string,
-  signal: AbortSignal,
-  timeoutMs = OTEL_VISIBILITY_TIMEOUT_MS,
-): Promise<TraceVisibility> {
-  if (timeoutMs <= 0) {
-    return "missing";
-  }
-
-  const deadline = Date.now() + timeoutMs;
-  const visibilitySignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-  try {
-    while (true) {
-      const visibility = await getTraceVisibility(rt, store, traceId, visibilitySignal);
-      if (visibility !== "missing") {
-        return visibility;
-      }
-
-      const remainingMs = deadline - Date.now();
-      if (remainingMs <= 0) {
-        return "missing";
-      }
-
-      await delay(Math.min(OTEL_VISIBILITY_POLL_INTERVAL_MS, remainingMs), visibilitySignal);
-    }
-  } catch (error) {
-    if (signal.aborted) {
-      throw error;
-    }
-    return "missing";
-  }
-}
-
-function eventTimestamp(record: { endTime?: string; startTime?: string; timestamp?: string }) {
-  return record.endTime ?? record.startTime ?? record.timestamp ?? nowIso();
-}
-
-async function fallbackToRestIngestion(rt: LangfuseRuntime, signal: AbortSignal, deadline: number) {
-  const store = rt.restFallback as RestFallbackStore | undefined;
-  if (!store?.trace || store.attempted) {
-    return;
-  }
-  store.attempted = true;
-
-  const trace = store.trace;
-  trace.input = prepareRestFallbackValue(trace.input);
-  trace.output = prepareRestFallbackValue(trace.output);
-  trace.metadata = prepareRestFallbackValue(trace.metadata) as Record<string, unknown> | undefined;
-  for (const observation of store.observations) {
-    observation.input = prepareRestFallbackValue(observation.input);
-    observation.output = prepareRestFallbackValue(observation.output);
-    observation.metadata = prepareRestFallbackValue(observation.metadata) as Record<string, unknown> | undefined;
-    observation.model = prepareRestFallbackValue(observation.model) as string | undefined;
-    observation.modelParameters = prepareRestFallbackValue(observation.modelParameters) as Record<string, string | number> | undefined;
-    observation.statusMessage = prepareRestFallbackValue(observation.statusMessage) as string | undefined;
-  }
-
-  const remainingMs = Math.max(0, deadline - Date.now());
-  const visibilityTimeoutMs = Math.min(OTEL_VISIBILITY_TIMEOUT_MS, Math.floor(remainingMs / 2));
-  const visibility = await waitForTraceVisibility(rt, store, trace.id, signal, visibilityTimeoutMs);
-  if (visibility === "visible") {
-    return;
-  }
-  if (visibility !== "missing") {
-    debugLog(`📊 Langfuse: Skipped REST fallback; trace visibility is ${visibility}`);
-    return;
-  }
-
-  const entries: any[] = [
-    {
-      type: "trace-create",
-      id: randomUUID(),
-      timestamp: eventTimestamp(trace),
-      body: {
-        id: trace.id,
-        timestamp: trace.timestamp,
-        name: trace.name,
-        input: trace.input,
-        output: trace.output,
-        sessionId: trace.sessionId,
-        userId: trace.userId,
-        metadata: trace.metadata,
-      },
-    },
-  ];
-
-  for (const observation of store.observations) {
-    const body = {
-      id: observation.id,
-      traceId: observation.traceId,
-      name: observation.name,
-      startTime: observation.startTime,
-      endTime: observation.endTime,
-      input: observation.input,
-      output: observation.output,
-      metadata: observation.metadata,
-      level: observation.level,
-      statusMessage: observation.statusMessage,
-      parentObservationId: observation.parentObservationId,
-      ...(observation.type === "GENERATION"
-        ? {
-            completionStartTime: observation.completionStartTime,
-            model: observation.model,
-            modelParameters: observation.modelParameters,
-            usageDetails: observation.usageDetails,
-            costDetails: observation.costDetails,
-          }
-        : {}),
-    };
-    entries.push({
-      type: observation.type === "GENERATION" ? "generation-create" : "span-create",
-      id: randomUUID(),
-      timestamp: eventTimestamp(observation),
-      body,
-    });
-  }
-
-  const maxTotalBytes = getMaxFallbackTotalBytes();
-  const totalBytes = serializedBytes({ batch: entries });
-  if (totalBytes > maxTotalBytes) {
-    const message = `REST fallback payload is ${(totalBytes / 1024 / 1024).toFixed(1)}MB, above the ${(maxTotalBytes / 1024 / 1024).toFixed(1)}MB ceiling; skipping fallback ingestion`;
-    rememberRuntimeError("REST fallback ingestion", new Error(message));
-    console.warn(`📊 Langfuse: ${message}`);
-    return;
-  }
-
-  const errors = await ingestBatch(rt, entries, signal, true);
-  if (errors.length > 0) {
-    rememberRuntimeError("REST fallback ingestion", new Error(JSON.stringify(errors)));
-    console.warn("📊 Langfuse: REST fallback ingestion reported errors", errors);
-  } else {
-    debugLog(
-      `📊 Langfuse: OTel trace ${trace.id} was not visible; wrote fallback trace via bounded REST ingestion`,
-    );
-  }
 }
 
 export async function getRuntime(): Promise<LangfuseRuntime> {
@@ -890,37 +394,46 @@ export async function getRuntime(): Promise<LangfuseRuntime> {
 
   if (!runtime) {
     const [
-      { BasicTracerProvider },
-      { resources },
+      { TracerProvider },
+      resources,
       { context, ROOT_CONTEXT },
-      { AsyncHooksContextManager },
+      { AsyncLocalStorageContextManager },
       { LangfuseSpanProcessor },
       tracing,
-      { LangfuseClient },
+      { OtlpDelivery },
     ] = await Promise.all([
-      import("@opentelemetry/sdk-trace-base"),
-      import("@opentelemetry/sdk-node"),
+      import("@opentelemetry/sdk-trace"),
+      import("@opentelemetry/resources"),
       import("@opentelemetry/api"),
       import("@opentelemetry/context-async-hooks"),
       import("@langfuse/otel"),
       import("@langfuse/tracing"),
-      import("@langfuse/client"),
+      import("./otlp-delivery.js"),
     ]);
 
-    const restFallback: RestFallbackStore = {
-      observations: [],
-      observationById: new Map(),
-      attempted: false,
-    };
+    // Another caller may have completed the same lazy imports first.
+    if (runtime) return runtime;
 
     try {
-      ensureOtelContextManager(context, AsyncHooksContextManager);
+      ensureOtelContextManager(context, AsyncLocalStorageContextManager);
       const scoreFlushAt = resolvePositiveEnvNumber("LANGFUSE_FLUSH_AT", DEFAULT_SCORE_FLUSH_AT, true);
       const scoreFlushIntervalMs =
         resolvePositiveEnvNumber("LANGFUSE_FLUSH_INTERVAL", DEFAULT_SCORE_FLUSH_INTERVAL_MS / 1_000) * 1_000;
       const scoreRequestTimeoutMs =
         resolvePositiveEnvNumber("LANGFUSE_TIMEOUT", DEFAULT_LANGFUSE_REQUEST_TIMEOUT_SECONDS) * 1_000;
+      const otelDelivery = new OtlpDelivery({
+        baseUrl: state.config.host,
+        publicKey: state.config.publicKey,
+        secretKey: state.config.secretKey,
+        timeoutMs: scoreRequestTimeoutMs,
+        maxBatchBytes: Math.min(64 * 1024 * 1024, resolvePositiveEnvNumber("LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES", 64 * 1024 * 1024, true)),
+        maxRetryBytes: getMaxIngestionBatchBytes(),
+        maxRetryTotalBytes: getMaxRetryTotalBytes(),
+        onError: error => rememberRuntimeError("OTLP delivery", error),
+      });
       const spanProcessor = new LangfuseSpanProcessor({
+        exporter: otelDelivery,
+        mediaUploadSignal: otelDelivery.signal,
         publicKey: state.config.publicKey,
         secretKey: state.config.secretKey,
         baseUrl: state.config.host,
@@ -928,25 +441,21 @@ export async function getRuntime(): Promise<LangfuseRuntime> {
       const resource = resources.defaultResource().merge(
         resources.detectResources({ detectors: [resources.envDetector] }),
       );
-      const tracerProvider = new BasicTracerProvider({ resource, spanProcessors: [spanProcessor] });
+      const tracerProvider = new TracerProvider({ resource, spanProcessors: [spanProcessor] });
       tracing.setLangfuseTracerProvider(tracerProvider);
 
-      runtime = {
+      const owner: LangfuseRuntime = {
         startObservation: ((name: string, body?: Record<string, unknown>, options?: { asType?: string }) => {
+          assertRuntimeActive(owner);
           const observation = (tracing as any).startObservation(name, body, options);
-          return wrapObservation(observation, restFallback, name, body, options?.asType);
+          return wrapObservation(owner, observation);
         }) as unknown as LangfuseRuntime["startObservation"],
         propagateAttributes: tracing.propagateAttributes as unknown as LangfuseRuntime["propagateAttributes"],
         withRootContext: (fn) => context.with(ROOT_CONTEXT, fn),
-        scoreClient: new LangfuseClient({
-          publicKey: state.config.publicKey,
-          secretKey: state.config.secretKey,
-          baseUrl: state.config.host,
-        }) as LangfuseScoreClient,
         spanProcessor,
         tracerProvider,
+        otelDelivery,
         clearTracerProvider: () => tracing.setLangfuseTracerProvider(null),
-        restFallback,
         pendingScores: [],
         scoreFlushAt,
         scoreFlushIntervalMs,
@@ -958,6 +467,7 @@ export async function getRuntime(): Promise<LangfuseRuntime> {
           host: state.config.host,
         },
       };
+      runtime = owner;
       lastRuntimeError = null;
     } catch (e) {
       rememberRuntimeError("runtime init", e);
@@ -979,6 +489,7 @@ function doShutdownRuntime(): Promise<void> {
     const deadline = Date.now() + shutdownStepTimeoutMs;
     const controller = new AbortController();
     const abortTimeout = setTimeout(() => controller.abort(), shutdownStepTimeoutMs);
+    rt.otelDelivery?.beginShutdown(deadline, controller.signal);
     const scoreController = new AbortController();
     const scoreShutdownTimeoutMs = Math.min(getScoreShutdownTimeoutMs(), shutdownStepTimeoutMs);
     const scoreDeadline = Math.min(deadline, Date.now() + scoreShutdownTimeoutMs);
@@ -1002,16 +513,10 @@ function doShutdownRuntime(): Promise<void> {
         scoreController.signal,
       );
       await runShutdownStep("OTel force flush", () => rt.tracerProvider?.forceFlush?.(), deadline);
-      await runShutdownStep("Langfuse score flush", () => rt.scoreClient.flush?.(), deadline);
-      await runShutdownStep("Langfuse client shutdown", () => rt.scoreClient.shutdown?.(), deadline);
       await runShutdownStep("OTel tracer shutdown", () => rt.tracerProvider?.shutdown?.(), deadline);
-      await runShutdownStep(
-        "REST fallback ingestion",
-        () => fallbackToRestIngestion(rt, controller.signal, deadline),
-        deadline,
-        controller.signal,
-      );
     } finally {
+      rt.otelDelivery?.abort();
+      controller.abort();
       clearTimeout(abortTimeout);
       clearTimeout(scoreAbortTimeout);
       scoreController.abort();

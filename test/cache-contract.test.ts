@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { extractUsage, extractCacheMetrics } from "../src/utils.ts";
 
-test("fork contract tests use approved Pi SDK 1.3.0", async () => {
+test("fork contract tests use current Pi SDK 1.4.0", async () => {
   const { readFile } = await import("node:fs/promises");
   const manifest = JSON.parse(await readFile(new URL(
     "../node_modules/@earendil-works/pi-coding-agent/package.json", import.meta.url,
   ), "utf8"));
-  assert.equal(manifest.version, "1.3.0");
+  assert.equal(manifest.version, "1.4.0");
 });
 
 const readKey = "cache_read_input_tokens";

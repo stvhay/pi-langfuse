@@ -22,7 +22,6 @@ test("session_shutdown waits for runtime shutdown after agent_settled", async ()
     propagateAttributes: (() => {
       throw new Error("not used");
     }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {},
     tracerProvider: {
       forceFlush: () => new Promise<void>((resolve) => {
         forceFlushStarted = true;
@@ -99,7 +98,6 @@ void test("uses logical Pi session IDs with the legacy file fallback", async () 
       propagatedSessionIds.push(attributes.sessionId);
       return fn();
     },
-    scoreClient: {},
   };
 
   try {

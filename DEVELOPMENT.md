@@ -6,23 +6,26 @@ This document is for contributors and maintainers. For installation and day-to-d
 
 ## Local Setup
 
-Clone the repository and install dependencies:
+The maintained build uses **npm 12.2.1** and Node **^22.22.2 || ^24.15.0 || >=26**
+for development tools. Runtime requirements remain in `package.json`; the Pi host
+may impose a stricter minimum. Use the exact toolchain, not an unrelated PATH npm.
 
 ```bash
-git clone <your-repo-url>
-cd pi-langfuse
-npm install
+npm ci --ignore-scripts
+npm run prepare:dev
 ```
 
-This repository supports npm only. Keep `package-lock.json` as the single dependency lockfile and do not commit lockfiles from other package managers.
+Keep `package-lock.json` as the consumer lock. The independently built SDK port
+has its own lock under `vendor/langfuse-otel/`; do not introduce another package manager.
+Preparation applies hash-checked development-only compatibility projections and
+rebuilds the shipped Pi CLI/SDK/RPC/browser bundles from that installed graph.
+These ports do not alter global Pi or enter the production release. There is no
+install hook. Do not regenerate provenance from an already-patched installation.
 
-Link the extension into Pi during development:
-
-```bash
-pi link /path/to/pi-langfuse
-```
-
-Pi can also auto-discover the extension when it runs from this repository and finds the local `package.json`.
+Source loading is for an explicitly selected development agent directory, not
+managed pi-setup delivery. `pi install /absolute/path/to/pi-langfuse` registers a
+local package in place and changes that agent's settings; do not run it against
+live config without authorization.
 
 ## Development Workflow
 
@@ -33,13 +36,13 @@ npm run typecheck
 npm test
 ```
 
-Basic manual validation:
+`npm test` uses an isolated HOME and a credential/telemetry-excluding environment.
+Contracts exercise real declarations, ESM/CJS packages, Pi providers and resource
+loading, localhost OTLP/scores/media, and natural child-process shutdown. They do
+not use a live Langfuse project or run inference models.
 
-```bash
-pi "test prompt"
-```
-
-Then verify in Langfuse that:
+Manual backend validation requires separate authorization for a named
+non-production project. With that authorization, run a test prompt and verify that:
 
 1. A trace is created for each prompt.
 2. The root `agent` observation contains the prompt input and final output.
@@ -49,11 +52,38 @@ Then verify in Langfuse that:
 
 ## Source Installation
 
-When testing from local source instead of npm, use the setup above and load the extension with:
+Use the selected development agent directory and local package registration above.
+The published npm 1.7.0 package is not this maintained build.
+
+## Isolated Managed Release
+
+Build a new output directory using the pinned npm CLI:
 
 ```bash
-pi link /path/to/pi-langfuse
+node vendor/runtime-release/build.mjs \
+  --output /absolute/new/release-bundle \
+  --npm-cli /absolute/npm-12.2.1/bin/npm-cli.js
 ```
+
+The builder rebuilds and integrity-packs the licensed SDK port, compiles the
+consumer to ESM, projects the production-only lock, and performs a strict isolated
+installation. Its content ID covers source inputs, release files, and actual
+dependency bytes. Pi remains an external optional host peer; no private copy of
+the Pi SDK or development compatibility tree ships in the release.
+
+The parent pi-setup repository owns installation at
+`<DEST>/runtime/pi-langfuse/releases/<content-id>`, verification, wrapper/settings
+activation, and recovery. The package entry has `extensions: []`; only the managed
+wrapper registers it. Registration and quality imports must verify the same
+complete release inventory. No shared npm fallback, in-place patching, or pruning
+of old releases/backups is permitted.
+
+The legacy shared npm installation is handled through an explicit, bounded
+transition based on its actual state, not an automatic migration framework or
+supported-version registry. Establish ownership, preserve unrelated packages and
+recovery evidence, and resolve unfamiliar layouts individually. Routine release
+preparation does not prune the shared tree. A successful local build is not
+publication, deployment approval, or proof of backend persistence.
 
 ## Project Structure
 
@@ -69,13 +99,16 @@ pi-langfuse/
 │   ├── capture-policy.ts       # Privacy capture switches and presets
 │   ├── config.ts               # Config loading, setup UI, and persistence
 │   ├── constants.ts            # Payload limits and truncation thresholds
-│   ├── langfuse.ts             # Langfuse runtime, flushing, and REST fallback
+│   ├── langfuse.ts             # Runtime ownership and bounded shutdown
+│   ├── otlp-delivery.ts        # OTLP v4 transport and sanitized retries
+│   ├── score-delivery.ts       # V4 score arrays and acknowledgement handling
+│   ├── quality.ts              # Evidence ports and Observations v2 readers
 │   ├── redaction.ts            # Secret redaction and path masking
 │   ├── state.ts                # Session-scoped runtime state
 │   ├── types.ts                # Shared runtime and observation types
 │   └── utils.ts                # Payload shaping and extraction helpers
 ├── test/                       # Focused tests for state, config, capture, and payload shaping
-├── types/                      # Type shims for Pi and runtime packages
+├── vendor/                     # SDK source port, dev compatibility, release builder
 ├── .agents/skills/langfuse/    # Local Langfuse skill docs and references
 ├── AGENTS.md                   # Maintainer notes for agent-assisted code changes
 ├── DEPLOY.md                   # Release and deployment notes
@@ -221,7 +254,9 @@ Trace (name: "pi-agent")
 
 ## Validation Notes
 
-There is no large end-to-end test suite in this repository. Validation is split between focused local tests and manual Langfuse inspection.
+Offline tests cover source behavior, installed packages, and real localhost wire
+contracts. Backend persistence and historical project completeness require
+separate authorized inspection; do not infer them from local acknowledgements.
 
 Recommended checks after substantive changes:
 
@@ -230,7 +265,7 @@ npm run typecheck
 npm test
 ```
 
-For integration-sensitive changes, also run Pi with the extension enabled and verify:
+For separately authorized backend validation, verify:
 
 - traces appear in Langfuse
 - the root trace input and output are populated
@@ -241,9 +276,10 @@ For integration-sensitive changes, also run Pi with the extension enabled and ve
 ## Dependencies
 
 - [@langfuse/tracing](https://www.npmjs.com/package/@langfuse/tracing): observation API for `agent`, `generation`, and `tool`
-- [@langfuse/otel](https://www.npmjs.com/package/@langfuse/otel): OpenTelemetry exporter path
-- [@langfuse/client](https://www.npmjs.com/package/@langfuse/client): Langfuse API client used for scores
-- [@opentelemetry/sdk-node](https://www.npmjs.com/package/@opentelemetry/sdk-node): Node OpenTelemetry runtime
+- `vendor/langfuse-otel`: licensed Langfuse 6 source port for OTel 3, including cancellable media upload
+- [@langfuse/core](https://www.npmjs.com/package/@langfuse/core): shared SDK contracts and media types
+- `@opentelemetry/sdk-trace`, `resources`, `context-async-hooks`: OTel 3 runtime without unused NodeSDK/gRPC/Jaeger surface
+- `@opentelemetry/otlp-transformer`: public JSON serializer; custom delivery validates acknowledgements and owns retry/cancellation policy
 - [@earendil-works/pi-coding-agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent): Pi extension API peer dependency
 
 ## Related Docs

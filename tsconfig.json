@@ -5,12 +5,12 @@
     "moduleResolution": "NodeNext",
     "strict": true,
     "noEmit": true,
-    "skipLibCheck": true,
+    "skipLibCheck": false,
     "forceConsistentCasingInFileNames": true
   },
   "include": [
     "index.ts",
     "src/**/*.ts",
-    "types/**/*.d.ts"
+    "vendor/development-compat/anthropic-client.ts"
   ]
 }

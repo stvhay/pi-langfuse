@@ -157,7 +157,6 @@ test("startAgentRun keeps source metadata disabled by default", async () => {
       propagatedAttributes = params;
       return fn();
     },
-    scoreClient: {},
   } satisfies LangfuseRuntime;
 
   try {

@@ -11,7 +11,7 @@
 	},
 	"homepage": "https://github.com/gooyoung/pi-langfuse#readme",
 	"type": "module",
-	"packageManager": "npm@11.12.1",
+	"packageManager": "npm@12.2.1",
 	"main": "index.ts",
 	"exports": {
 		".": "./index.ts",
@@ -24,11 +24,14 @@
 		"README_CN.md",
 		"image.png",
 		"skills-lock.json",
-		"tsconfig.json"
+		"tsconfig.json",
+		"vendor/langfuse-otel"
 	],
 	"scripts": {
-		"typecheck": "tsc --noEmit",
-		"test": "tsx --test test/*.test.ts"
+		"typecheck": "node vendor/development-compat/prepare.mjs && tsc --noEmit",
+		"test": "node vendor/development-compat/prepare.mjs && node test/run.mjs",
+		"test:otel3-package": "node --test vendor/langfuse-otel/test/installed.test.mjs",
+		"prepare:dev": "node vendor/development-compat/prepare.mjs"
 	},
 	"keywords": [
 		"pi-package",
@@ -46,16 +49,20 @@
 		"image": "https://github.com/gooyoung/pi-langfuse/blob/main/image.png?raw=true"
 	},
 	"dependencies": {
-		"@langfuse/client": "^5.3.0",
-		"@langfuse/otel": "^5.3.0",
-		"@langfuse/tracing": "^5.3.0",
-		"@opentelemetry/api": "^1.9.0",
-		"@opentelemetry/context-async-hooks": "^2.7.1",
-		"@opentelemetry/sdk-node": "^0.218.0",
-		"@opentelemetry/sdk-trace-base": "^2.0.1"
+		"@langfuse/core": "6.0.1",
+		"@langfuse/otel": "file:vendor/langfuse-otel",
+		"@langfuse/tracing": "6.0.1",
+		"@opentelemetry/api": "1.10.0",
+		"@opentelemetry/context-async-hooks": "3.0.0",
+		"@opentelemetry/resources": "3.0.0",
+		"@opentelemetry/sdk-trace": "3.0.0",
+		"@opentelemetry/core": "3.0.0",
+		"@opentelemetry/exporter-trace-otlp-http": "0.300.0",
+		"@opentelemetry/otlp-exporter-base": "0.300.0",
+		"@opentelemetry/otlp-transformer": "0.300.0"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": ">=0.86.0"
+		"@earendil-works/pi-coding-agent": "*"
 	},
 	"publishConfig": {
 		"access": "public",
@@ -63,11 +70,56 @@
 	},
 	"license": "MIT",
 	"engines": {
-		"node": ">=22"
+		"node": ">=22.15.0"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-coding-agent": "1.3.0",
-		"tsx": "^4.19.0",
-		"typescript": "^6.0.3"
+		"@babel/parser": "8.0.7",
+		"@earendil-works/pi-coding-agent": "1.4.0",
+		"@types/node": "26.6.5",
+		"esbuild": "0.28.2",
+		"semver": "7.8.5",
+		"tsx": "4.23.15",
+		"typescript": "7.0.2"
+	},
+	"overrides": {
+		"@aws-sdk/client-bedrock-runtime": "3.1155.0",
+		"@aws-sdk/token-providers": "3.1155.0",
+		"@google/genai": "2.30.0",
+		"chalk": "6.0.1",
+		"get-east-asian-width": "1.7.0",
+		"ignore": "7.0.13",
+		"marked": "18.1.1",
+		"marked-cjk-friendly": "0.1.3",
+		"openai": "7.41.0",
+		"quickjs-wasi": "3.6.3",
+		"typebox": "1.4.2",
+		"undici": "8.12.3",
+		"undici-types": "8.12.3",
+		"yaml": "2.9.1",
+		"@anthropic-ai/sdk": "1.1.0",
+		"@babel/runtime": "8.0.7",
+		"@stablelib/base64": "2.0.1",
+		"balanced-match": "5.0.0",
+		"bignumber.js": "11.1.5",
+		"data-uri-to-buffer": "8.0.0",
+		"diff": "9.0.0",
+		"fetch-blob": "4.0.0",
+		"gaxios": "8.3.1",
+		"agent-base": "9.0.0",
+		"https-proxy-agent": "9.1.0",
+		"gcp-metadata": "9.2.2",
+		"google-auth-library": "11.3.1",
+		"google-logging-utils": "2.1.0",
+		"highlight.js": "11.12.0",
+		"hosted-git-info": "10.1.1",
+		"isexe": "4.0.0",
+		"node-domexception": "2.0.2",
+		"p-retry": "8.0.1",
+		"path-key": "4.0.0",
+		"retry": "0.13.1",
+		"protobufjs": "8.8.1",
+		"shebang-regex": "4.0.0",
+		"signal-exit": "4.1.0",
+		"which": "7.0.0"
 	}
 }

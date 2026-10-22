@@ -21,7 +21,11 @@ feature documentation, prefer `README.md` and `README_CN.md`.
 - `src/handlers/turn.ts`: creates turn-level span wrappers so generations and tools can nest under a turn.
 - `src/state.ts`: session-scoped mutable runtime state built on `AsyncLocalStorage`.
 - `src/config.ts`: config loading, first-run setup UI, and config persistence.
-- `src/langfuse.ts`: Langfuse runtime bootstrap, score client, flush/shutdown, and REST fallback ingestion.
+- `src/langfuse.ts`: lazy runtime bootstrap, logical-root ownership, and flush/shutdown.
+- `src/otlp-delivery.ts`: v4 OTLP transport, byte-bounded serialization, sanitized retries, and cancellation.
+- `src/score-delivery.ts`: bounded score arrays, stable identities, acknowledgement validation, and retry policy.
+- `src/quality.ts`: evidence-only capture ports and bounded Observations v2 readers.
+- `vendor/`: source-maintained OTel 3 SDK, development compatibility projections, and isolated release builder.
 - `src/utils.ts`: payload shaping, truncation, extraction helpers, and defensive parsing.
 - `src/constants.ts`: payload size and truncation limits.
 - `src/types.ts`: shared runtime and observation typings.
@@ -88,7 +92,7 @@ The main event flow is:
 
 Config precedence is:
 
-1. `~/.pi/agent/pi-langfuse/config.json`
+1. `<agentDir>/pi-langfuse/config.json` (`PI_CODING_AGENT_DIR`, otherwise `~/.pi/agent`)
 2. `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`
 3. `LANGFUSE_BASE_URL` or `LANGFUSE_HOST`
 4. Interactive `/langfuse-setup` in Pi UI when config is missing
@@ -108,23 +112,28 @@ Relevant implementation details:
 ## Langfuse-Specific Notes
 
 - The runtime is created lazily in `src/langfuse.ts`.
-- OpenTelemetry export is the primary path.
-- If OTel accepts spans but the trace never becomes visible, the extension falls back to Langfuse REST ingestion.
-- Scores and REST fallback share a hard 3,000,000-byte request ceiling. The upstream splitter is
-  called by shared `ingestBatch`; oversized individual events report errors without blocking later events.
-  `PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES` can lower, not raise, that bound. There is no default total-size
-  skip; `PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES` opts into one. Shutdown remains deadline-bounded.
-- Keep valid generation-input media transient on the OTel path; sanitize REST records and other fields.
-  Preserve independent `captureToolIoBytes` states, generic private tool errors, canonical cache zero/missing
-  semantics, and the `pi-langfuse/quality` evidence-only ports.
-- `splitIngestionBatch()` preserves entries exactly across chunks; keep the trace-create entry first.
-- Scores are sent separately through the Langfuse client; they are not part of the OTel span export path.
-- Root trace IO is mirrored from the root agent observation when `setTraceIO()` is available.
+- Target Langfuse >=4.59.0 with Langfuse 6 and the maintained OTel 3 port. No legacy trace/observation
+  ingestion or visibility polling: transport acknowledgements, not delayed query visibility, govern retries.
+- Scores and sanitized OTLP retries have a hard 3,000,000-byte envelope-inclusive request ceiling.
+  `PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES` may lower it. Reject oversized individual entries without
+  blocking later entries. Keep retry IDs (and score timestamps) stable; never replay accepted chunks.
+- Total retry retention is unlimited by default. `PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES` is a historical
+  name for an optional OTLP retry-retention ceiling. Suppression must report failure, including concurrent flushes.
+- Keep valid generation-input media transient on the primary OTel path; sanitize retry snapshots and other
+  fields. Media allocation/PUT/PATCH/body reads/backoff share the owning shutdown signal. Flush ready spans
+  independently of stalled media. Shutdown must bound whole-runtime natural exit, not just exporter callbacks.
+- Preserve independent `captureToolIoBytes` states, generic private tool errors, canonical cache zero/missing
+  semantics, and evidence-only `pi-langfuse/quality` ports. Readers use bounded Observations v2 scans;
+  missing/ambiguous roots and truncated scans cannot become invented complete traces or totals.
+- Scores use separate bare-array `/api/public/scores` requests with SDK headers. Partial/invalid acknowledgements
+  are terminal; `Retry-After` applies during shutdown. Never infer success from an emptied retry queue.
+- `setTraceIO()` targets the owning logical root via the v6 observation update API. Reject stale handles after
+  runtime replacement; never emit a previous project's observations through a new runtime.
 
 When editing Langfuse integration code, be careful with:
 
 - flush and shutdown ordering
-- trace visibility polling and fallback ingestion
+- acknowledgement parsing, retry retention, and shared media cancellation
 - observation parent/child nesting
 - score attribution to trace vs observation IDs
 
@@ -133,7 +142,7 @@ When editing Langfuse integration code, be careful with:
 ### When editing lifecycle code
 
 - Read `index.ts` and the affected handler together before making changes.
-- Keep fallback paths intact. Many branches exist because Pi events can arrive in different combinations.
+- Keep event-order fallbacks intact (for example, synthesized generations). They are not legacy REST fallback.
 - If adding a new event hook, make sure it behaves correctly for multi-session execution.
 
 ### When editing payload extraction
@@ -156,14 +165,19 @@ When editing Langfuse integration code, be careful with:
 
 ## Validation
 
-Run these checks after substantive changes:
+Use npm 12.2.1 and the development Node range documented in `DEVELOPMENT.md`. Install with
+`npm ci --ignore-scripts`; preparation is explicit, never an install hook. Checks use actual installed
+SDK declarations, integrity-checked compatibility projections, and rebuilt shipped Pi bundles:
 
 ```bash
 npm run typecheck
 npm test
 ```
 
-For integration-sensitive changes, also run Pi with the extension enabled and confirm in Langfuse that:
+Tests are hermetic and use localhost collectors. Verify packaged ESM/CJS/types and actual isolated
+production installs, not only source imports or symlinked dependencies. See `DEVELOPMENT.md`.
+
+Only with separate authorization for a named non-production Langfuse project, run Pi and confirm that:
 
 - a trace is created for each prompt
 - the root agent observation contains prompt input and final output
@@ -177,12 +191,13 @@ For integration-sensitive changes, also run Pi with the extension enabled and co
 - Ending observations twice or forgetting to mark them as ended.
 - Losing fallback generation coverage when no normal provider lifecycle completes.
 - Adding large raw payloads directly to metadata or output fields.
-- Forgetting that self-hosted Langfuse may require the REST fallback path.
+- Treating local transport acceptance as proof of backend persistence or historical completeness.
+- Loading shared npm dependencies instead of the verified isolated release in managed delivery.
 - Documenting behavior in `AGENTS.md` or `README.md` that no longer matches the actual handlers.
 
 ## Useful References
 
 - `README.md`: package usage, installation, configuration, and trace model.
-- `AGENTS_CN.md`: Chinese version of the repo guide.
+- `DEVELOPMENT.md`: maintained build, toolchain, and offline validation.
 - `.agents/skills/langfuse/SKILL.md`: local Langfuse skill entry.
 - `.agents/skills/langfuse/references/`: Langfuse CLI, instrumentation, migration, and troubleshooting notes.

@@ -89,7 +89,6 @@ test("capture redacts once, propagates session, and completes buffered delivery"
       propagated.push(attributes);
       return fn();
     },
-    scoreClient: {},
     tracerProvider: { forceFlush: async () => { flushCalls++; } },
   };
   __setRuntimeForTest(runtime);
@@ -129,7 +128,6 @@ test("capture reports end and flush failures without retrying lifecycle work", a
   __setRuntimeForTest({
     startObservation: () => ending,
     propagateAttributes: (_attributes, fn) => fn(),
-    scoreClient: {},
   });
 
   const endResult = await createObservationCapturePort().capture({
@@ -146,7 +144,6 @@ test("capture reports end and flush failures without retrying lifecycle work", a
   __setRuntimeForTest({
     startObservation: () => flushed,
     propagateAttributes: (_attributes, fn) => fn(),
-    scoreClient: {},
     tracerProvider: { forceFlush: async () => { throw new Error("flush failed"); } },
   });
 
@@ -195,7 +192,6 @@ test("capture flushes successfully and reports unavailable exporters or starts",
   __setRuntimeForTest({
     startObservation: () => flushed,
     propagateAttributes: (_attributes, fn) => fn(),
-    scoreClient: {},
     tracerProvider: { forceFlush: async () => { flushCalls++; } },
   });
   const complete = await createObservationCapturePort().capture({ name: "result", delivery: "flush" });
@@ -207,7 +203,6 @@ test("capture flushes successfully and reports unavailable exporters or starts",
   __setRuntimeForTest({
     startObservation: () => unflushed,
     propagateAttributes: (_attributes, fn) => fn(),
-    scoreClient: {},
   });
   const unavailable = await createObservationCapturePort().capture({ name: "result", delivery: "flush" });
   assert.equal(unavailable.status, "partial");
@@ -216,7 +211,6 @@ test("capture flushes successfully and reports unavailable exporters or starts",
   __setRuntimeForTest({
     startObservation: () => { throw new Error("start failed"); },
     propagateAttributes: (_attributes, fn) => fn(),
-    scoreClient: {},
   });
   const failedStart = await createObservationCapturePort().capture({ name: "result", delivery: "buffered" });
   assert.equal(failedStart.status, "unavailable");
@@ -234,7 +228,6 @@ test("capture policy omits disabled bodies and an in-flight flush abort returns 
       return observation;
     },
     propagateAttributes: (_attributes, fn) => fn(),
-    scoreClient: {},
     tracerProvider: {
       forceFlush: () => {
         flushStarted();
@@ -264,16 +257,21 @@ test("capture policy omits disabled bodies and an in-flight flush abort returns 
   assert.deepEqual(result.gaps, [{ scope: "export", code: "aborted" }]);
 });
 
-test("trace reads stop at service end and report stable pagination evidence", async () => {
+function v2Root(id: string, traceId = id) {
+  return { id, traceId, parentObservationId: null, startTime: "2026-08-01T12:00:00Z",
+    endTime: null, projectId: "fixture", type: "SPAN",
+    modelId: null, inputPrice: null, outputPrice: null, totalPrice: null };
+}
+
+test("trace reads stop at cursor end without inventing trace totals", async () => {
   configure();
   const urls: string[] = [];
   globalThis.fetch = (async (input) => {
     const url = String(input);
     urls.push(url);
-    const page = new URL(url).searchParams.get("page");
-    return page === "1"
-      ? jsonResponse({ data: [{ id: "t1" }, { id: "t2" }], meta: { totalItems: 3, totalPages: 2 } })
-      : jsonResponse({ data: [{ id: "t3" }], meta: { totalItems: 3, totalPages: 2 } });
+    return new URL(url).searchParams.has("cursor")
+      ? jsonResponse({ data: [v2Root("t3")], meta: {} })
+      : jsonResponse({ data: [v2Root("t1"), v2Root("t2")], meta: { cursor: "next" } });
   }) as typeof fetch;
 
   const result = await createServiceEvidencePort().traces({
@@ -284,25 +282,26 @@ test("trace reads stop at service end and report stable pagination evidence", as
   });
 
   assert.deepEqual(result, {
-    items: [{ id: "t1" }, { id: "t2" }, { id: "t3" }],
+    items: ["t1", "t2", "t3"].map(id => ({ id, timestamp: "2026-08-01T12:00:00Z" })),
     requestedLimit: 4,
     appliedLimit: 4,
-    totalAvailable: 3,
     complete: true,
     gaps: [],
   });
   assert.equal(urls.length, 2);
-  assert.match(urls[0], /fromTimestamp=2026-08-01T00%3A00%3A00Z/);
+  assert.match(urls[0], /fromStartTime=2026-08-01T00%3A00%3A00Z/);
+  assert.match(urls[1], /cursor=next/);
 });
 
-test("trace and observation limits stay bounded and expose continuation gaps", async () => {
+test("trace and observation scan limits stay bounded and expose continuation gaps", async () => {
   configure();
   const urls: string[] = [];
   globalThis.fetch = (async (input) => {
     urls.push(String(input));
+    const traceId = new URL(String(input)).searchParams.get("traceId") ?? undefined;
     return jsonResponse({
-      data: [{ id: "1" }, { id: "2" }],
-      meta: { totalItems: 5, totalPages: 3 },
+      data: [v2Root("1", traceId), v2Root("2", traceId)],
+      meta: { cursor: "next" },
     });
   }) as typeof fetch;
 
@@ -314,7 +313,7 @@ test("trace and observation limits stay bounded and expose continuation gaps", a
   });
   assert.equal(traces.items.length, 2);
   assert.equal(traces.complete, false);
-  assert.equal(traces.nextCursor, "page:2");
+  assert.equal(traces.nextCursor, "next");
   assert.deepEqual(traces.gaps, [{ scope: "traces", code: "limit-reached" }]);
 
   const observations = await service.observations({
@@ -430,14 +429,14 @@ test("service failures and aborts are explicit results, while invalid bounds rej
   assert.deepEqual(aborted.gaps, [{ scope: "observations", code: "aborted" }]);
 });
 
-test("page reads reject unstable metadata and service rows beyond the applied limit", async () => {
+test("cursor reads reject malformed metadata and rows beyond the applied limit", async () => {
   configure();
   let request = 0;
   globalThis.fetch = (async () => {
     request++;
     return request === 1
-      ? jsonResponse({ data: [{ id: "1" }, { id: "2" }], meta: { totalItems: 3, totalPages: 3 } })
-      : jsonResponse({ data: [{ id: "3" }], meta: { totalItems: 3, totalPages: 1 } });
+      ? jsonResponse({ data: [v2Root("1"), v2Root("2")], meta: { cursor: "next" } })
+      : jsonResponse({ data: [v2Root("3")], meta: { cursor: { invalid: true } } });
   }) as typeof fetch;
 
   const unstable = await createServiceEvidencePort().traces({
@@ -450,16 +449,17 @@ test("page reads reject unstable metadata and service rows beyond the applied li
   assert.deepEqual(unstable.gaps, [{ scope: "traces", code: "malformed-metadata" }]);
 
   globalThis.fetch = (async () => jsonResponse({
-    data: [{ id: "1" }, { id: "2" }],
-    meta: { totalItems: 2, totalPages: 1 },
+    data: [v2Root("1"), v2Root("2")],
+    meta: { cursor: "skips-omitted-rows" },
   })) as typeof fetch;
   const overrun = await createServiceEvidencePort().traces({
     fromTimestamp: "2026-08-01T00:00:00Z",
     toTimestamp: "2026-08-02T00:00:00Z",
     limit: 1,
   });
-  assert.deepEqual(overrun.items, [{ id: "1" }]);
+  assert.deepEqual(overrun.items, [{ id: "1", timestamp: "2026-08-01T12:00:00Z" }]);
   assert.equal(overrun.complete, false);
+  assert.equal(overrun.nextCursor, undefined);
   assert.deepEqual(overrun.gaps, [{ scope: "traces", code: "limit-reached" }]);
 });
 

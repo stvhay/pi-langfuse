@@ -39,31 +39,9 @@ export interface ObservationUpdate {
   completionStartTime?: Date;
 }
 
-export interface LangfuseScoreClient {
-  api?: {
-    trace?: {
-      get?: (traceId: string) => Promise<unknown>;
-    };
-    ingestion?: {
-      batch?: (request: unknown) => Promise<unknown>;
-    };
-  };
-  score?: {
-    create(body: {
-      traceId?: string;
-      sessionId?: string;
-      observationId?: string;
-      name: string;
-      value: number;
-      dataType?: "NUMERIC" | "BOOLEAN";
-    }): unknown;
-  };
-  flush?: () => Promise<void>;
-  shutdown?: () => Promise<void>;
-}
-
 export interface PendingScore {
   id?: string;
+  timestamp?: string;
   traceId?: string;
   sessionId?: string;
   observationId?: string;
@@ -91,7 +69,7 @@ export interface LangfuseRuntime {
       userId?: string;
       traceName?: string;
       version?: string;
-      metadata?: Record<string, string>;
+      metadata?: Record<string, unknown>;
       tags?: string[];
     },
     fn: () => LangfuseObservation,
@@ -102,15 +80,15 @@ export interface LangfuseRuntime {
    * from whatever the caller's ambient context happens to carry.
    */
   withRootContext?: <T>(fn: () => T) => T;
-  scoreClient: LangfuseScoreClient;
   spanProcessor?: { forceFlush?: () => Promise<void>; shutdown?: () => Promise<void> };
   tracerProvider?: { forceFlush?: () => Promise<void>; shutdown?: () => Promise<void> };
   clearTracerProvider?: () => void;
-  restFallback?: unknown;
+  otelDelivery?: { readonly signal: AbortSignal; beginShutdown: (deadline: number, signal: AbortSignal) => void; abort: () => void };
   pendingScores?: PendingScore[];
   scoreFlushAt?: number;
   scoreFlushIntervalMs?: number;
   scoreRequestTimeoutMs?: number;
+  scoreRetryNotBefore?: number;
   scoreFlushTimer?: NodeJS.Timeout;
   scoreFlushPromise?: Promise<void>;
   scoreFlushController?: AbortController;

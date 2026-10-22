@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 
 import {
   __setRuntimeForTest,
   ensureOtelContextManager,
   forceShutdownRuntime,
-  getLastRuntimeError,
   getRuntime,
   sendScore,
 } from "../src/langfuse.ts";
@@ -15,11 +16,11 @@ import { state } from "../src/state.ts";
 import type { LangfuseRuntime } from "../src/types.js";
 import { shapePayload } from "../src/utils.ts";
 
-import { BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
+import { TracerProvider as BasicTracerProvider } from "@opentelemetry/sdk-trace";
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import * as tracing from "@langfuse/tracing";
 import { context, trace } from "@opentelemetry/api";
-import { AsyncHooksContextManager } from "@opentelemetry/context-async-hooks";
+import { AsyncLocalStorageContextManager as AsyncHooksContextManager } from "@opentelemetry/context-async-hooks";
 
 const TEST_MEDIA = "data:image/png;base64,aGVsbG8=";
 const PARAMETERIZED_MEDIA = "data:image/png;charset=utf-8;base64,aGVsbG8=";
@@ -39,7 +40,6 @@ function createTestRuntime(overrides: Partial<LangfuseRuntime> = {}): LangfuseRu
     propagateAttributes: (() => {
       throw new Error("not used");
     }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {},
     ...overrides,
   };
 }
@@ -196,16 +196,10 @@ test("runtime keeps raw media only on the transient OTel path", async () => {
     );
 
     const otelInput = String((observation as any).otelSpan.attributes["langfuse.observation.input"]);
-    const fallbackObservation = (testRuntime.restFallback as any).observations[0];
-    const fallbackInput = JSON.stringify(fallbackObservation.input);
+    assert.equal("restFallback" in testRuntime, false);
     assert.ok(otelInput.includes(TEST_MEDIA));
     assert.match(otelInput, /\[malformed media data URI\]/);
     assert.doesNotMatch(otelInput, /charset=utf-8/);
-    assert.match(fallbackInput, /\[media data URI omitted\]/);
-    assert.match(fallbackInput, /\[malformed media data URI\]/);
-    assert.equal(fallbackObservation.model, "[media data URI omitted]");
-    assert.doesNotMatch(fallbackInput, /data:|base64|aGVsbG8=|charset=utf-8/);
-    assert.doesNotMatch(fallbackInput, /@@@langfuseMedia/);
   } finally {
     __setRuntimeForTest(null);
     testRuntime?.clearTracerProvider?.();
@@ -213,8 +207,7 @@ test("runtime keeps raw media only on the transient OTel path", async () => {
   }
 });
 
-test("REST fallback sends omission markers instead of raw or synthetic media references", async () => {
-  const requests: Array<{ method: string; url: string; body?: string }> = [];
+test("force shutdown does not hang when OTel shutdown stalls", async () => {
   const runtime = {
     startObservation: (() => {
       throw new Error("not used");
@@ -222,80 +215,6 @@ test("REST fallback sends omission markers instead of raw or synthetic media ref
     propagateAttributes: (() => {
       throw new Error("not used");
     }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {},
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "fallback-media-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-        input: {
-          image: TEST_MEDIA,
-          embedded: `prefix ${TEST_MEDIA} suffix`,
-          serialized: `{"image":"${TEST_MEDIA}"}`,
-          parameterized: PARAMETERIZED_MEDIA,
-          secretType: SECRET_TYPE_MEDIA,
-          pathType: PATH_TYPE_MEDIA,
-        },
-      },
-      observations: [{
-        id: "fallback-media-generation",
-        traceId: "fallback-media-trace",
-        type: "GENERATION",
-        name: "generation",
-        startTime: new Date().toISOString(),
-        model: TEST_MEDIA,
-      }],
-      observationById: new Map(),
-      attempted: false,
-    },
-  } satisfies LangfuseRuntime;
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input, init) => {
-    const method = init?.method ?? "GET";
-    const url = String(input);
-    requests.push({ method, url, body: typeof init?.body === "string" ? init.body : undefined });
-    if (method === "GET") {
-      return new Response(null, { status: url.includes("?limit=1") ? 200 : 404 });
-    }
-    return new Response(JSON.stringify({ successes: [], errors: [] }), { status: 200 });
-  }) as typeof fetch;
-
-  try {
-    __setRuntimeForTest(runtime, 2_000);
-    await forceShutdownRuntime();
-
-    const ingestion = requests.find((request) => request.method === "POST")?.body ?? "";
-    assert.match(ingestion, /\[media data URI omitted\]/);
-    assert.match(ingestion, /\[malformed media data URI\]/);
-    assert.doesNotMatch(ingestion, /data:|base64|aGVsbG8=|AKIA1234567890ABCDEF|\/Users\/alice/);
-    assert.doesNotMatch(ingestion, /@@@langfuseMedia/);
-    assert.doesNotMatch(
-      JSON.stringify(runtime.restFallback),
-      /data:|base64|aGVsbG8=|AKIA1234567890ABCDEF|\/Users\/alice/,
-    );
-  } finally {
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("force shutdown does not hang when Langfuse SDK shutdown stalls", async () => {
-  const runtime = {
-    startObservation: (() => {
-      throw new Error("not used");
-    }) as LangfuseRuntime["startObservation"],
-    propagateAttributes: (() => {
-      throw new Error("not used");
-    }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {
-      flush: never,
-      shutdown: never,
-    },
     tracerProvider: {
       forceFlush: never,
       shutdown: never,
@@ -332,10 +251,6 @@ test("force shutdown applies one total deadline to stalled telemetry operations"
     propagateAttributes: (() => {
       throw new Error("not used");
     }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {
-      flush: never,
-      shutdown: never,
-    },
     tracerProvider: {
       forceFlush: never,
       shutdown: never,
@@ -361,57 +276,10 @@ test("force shutdown applies one total deadline to stalled telemetry operations"
   }
 });
 
-test("shutdown treats a fallback deadline abort as expected control flow", async () => {
-  const originalFetch = globalThis.fetch;
-  const originalWarn = console.warn;
-  const warnings: unknown[][] = [];
-  const previousRuntimeError = getLastRuntimeError();
-  const runtime = createTestRuntime({
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "slow-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-      },
-      observations: [],
-      observationById: new Map(),
-      attempted: false,
-    },
-  });
-
-  console.warn = (...args: unknown[]) => warnings.push(args);
-  globalThis.fetch = ((_input, init) => new Promise<Response>((_resolve, reject) => {
-    init?.signal?.addEventListener("abort", () => {
-      reject(new DOMException("Aborted", "AbortError"));
-    }, { once: true });
-  })) as typeof fetch;
-
-  try {
-    __setRuntimeForTest(runtime, 50);
-    await forceShutdownRuntime();
-
-    assert.equal(warnings.length, 0);
-    assert.equal(getLastRuntimeError(), previousRuntimeError);
-  } finally {
-    __setRuntimeForTest(null);
-    console.warn = originalWarn;
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("shutdown completes primary cleanup before best-effort REST fallback", async () => {
+test("shutdown completes primary cleanup without visibility polling", async () => {
   const calls: string[] = [];
   const originalFetch = globalThis.fetch;
   const runtime = createTestRuntime({
-    scoreClient: {
-      flush: async () => { calls.push("score-flush"); },
-      shutdown: async () => { calls.push("client-shutdown"); },
-    },
     tracerProvider: {
       forceFlush: async () => { calls.push("otel-flush"); },
       shutdown: async () => { calls.push("tracer-shutdown"); },
@@ -421,21 +289,11 @@ test("shutdown completes primary cleanup before best-effort REST fallback", asyn
       secretKey: "sk-test",
       host: "https://example.com",
     },
-    restFallback: {
-      trace: {
-        id: "ordered-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-      },
-      observations: [],
-      observationById: new Map(),
-      attempted: false,
-    },
   });
 
   globalThis.fetch = (async () => {
-    calls.push("fallback-fetch");
-    return new Response(null, { status: 404 });
+    calls.push("unexpected-network");
+    throw new Error("No legacy request is permitted");
   }) as typeof fetch;
 
   try {
@@ -444,11 +302,7 @@ test("shutdown completes primary cleanup before best-effort REST fallback", asyn
 
     assert.deepEqual(calls, [
       "otel-flush",
-      "score-flush",
-      "client-shutdown",
       "tracer-shutdown",
-      "fallback-fetch",
-      "fallback-fetch",
     ]);
   } finally {
     __setRuntimeForTest(null);
@@ -461,15 +315,11 @@ test("shutdown continues after a primary cleanup step fails", async () => {
   const originalWarn = console.warn;
   const warnings: unknown[][] = [];
   const runtime = createTestRuntime({
-    scoreClient: {
-      flush: async () => {
-        calls.push("score-flush");
-        throw new Error("score flush failed");
-      },
-      shutdown: async () => { calls.push("client-shutdown"); },
-    },
     tracerProvider: {
-      forceFlush: async () => { calls.push("otel-flush"); },
+      forceFlush: async () => {
+        calls.push("otel-flush");
+        throw new Error("OTel flush failed");
+      },
       shutdown: async () => { calls.push("tracer-shutdown"); },
     },
   });
@@ -481,8 +331,6 @@ test("shutdown continues after a primary cleanup step fails", async () => {
 
     assert.deepEqual(calls, [
       "otel-flush",
-      "score-flush",
-      "client-shutdown",
       "tracer-shutdown",
     ]);
     assert.equal(warnings.length, 1);
@@ -495,22 +343,33 @@ test("shutdown continues after a primary cleanup step fails", async () => {
 test("runtime preserves the configured Langfuse OTel request timeout", async () => {
   const previousTimeout = process.env.LANGFUSE_TIMEOUT;
   const previousConfig = state.config;
+  let requestCount = 0;
+  const server = createServer((request) => {
+    requestCount++;
+    request.resume(); // Deliberately never respond: exercise real transport timeout.
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
 
   try {
-    process.env.LANGFUSE_TIMEOUT = "12";
+    process.env.LANGFUSE_TIMEOUT = "0.05";
     state.config = {
       publicKey: "pk_test",
       secretKey: "sk_test",
       host: "http://127.0.0.1:1",
     };
 
+    state.config.host = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     const runtime = await getRuntime();
-    const timeoutMs = (runtime.spanProcessor as any)
-      .processor._exporter._delegate._timeout;
-
-    assert.equal(timeoutMs, 12_000);
+    tracing.startObservation("request-timeout").end();
+    const started = performance.now();
+    await assert.rejects(runtime.tracerProvider!.forceFlush!());
+    assert.equal(requestCount, 1);
+    assert.ok(performance.now() - started < 1_500, "configured timeout must beat the 5-second default");
   } finally {
     await forceShutdownRuntime();
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     state.config = previousConfig;
     if (previousTimeout === undefined) {
       delete process.env.LANGFUSE_TIMEOUT;
@@ -634,7 +493,7 @@ test("score threshold starts one flush and removes a successful batch", async ()
   });
   globalThis.fetch = (async () => {
     requests += 1;
-    return new Response(JSON.stringify({ errors: [] }), { status: 200 });
+    return new Response(JSON.stringify({ message: "Accepted" }), { status: 202 });
   }) as typeof fetch;
 
   try {
@@ -671,7 +530,7 @@ test("score timer is unrefed and periodically flushes", async () => {
   });
   globalThis.fetch = (async () => {
     requests += 1;
-    return new Response(JSON.stringify({ errors: [] }), { status: 200 });
+    return new Response(JSON.stringify({ message: "Accepted" }), { status: 202 });
   }) as typeof fetch;
 
   try {
@@ -733,6 +592,7 @@ test("shutdown aborts an active score request and retries with a stable score ID
   let calls = 0;
   let firstRequestAborted = false;
   const scoreIds: unknown[] = [];
+  const timestamps: unknown[] = [];
   const originalFetch = globalThis.fetch;
   const previousConfig = state.config;
   const runtime = createTestRuntime({
@@ -748,10 +608,9 @@ test("shutdown aborts an active score request and retries with a stable score ID
   });
   globalThis.fetch = ((_input, init) => {
     calls += 1;
-    const request = JSON.parse(String(init?.body)) as {
-      batch: Array<{ body: { id?: unknown } }>;
-    };
-    scoreIds.push(request.batch[0]?.body.id);
+    const request = JSON.parse(String(init?.body)) as Array<{ id?: unknown; timestamp?: unknown }>;
+    scoreIds.push(request[0]?.id);
+    timestamps.push(request[0]?.timestamp);
     if (calls === 1) {
       return new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => {
@@ -761,7 +620,7 @@ test("shutdown aborts an active score request and retries with a stable score ID
       });
     }
     return Promise.resolve(
-      new Response(JSON.stringify({ errors: [] }), { status: 200 }),
+      new Response(JSON.stringify({ message: "Accepted" }), { status: 202 }),
     );
   }) as typeof fetch;
 
@@ -776,6 +635,8 @@ test("shutdown aborts an active score request and retries with a stable score ID
     assert.equal(calls, 2);
     assert.equal(typeof scoreIds[0], "string");
     assert.deepEqual(scoreIds, [scoreIds[0], scoreIds[0]]);
+    assert.equal(typeof timestamps[0], "string");
+    assert.deepEqual(timestamps, [timestamps[0], timestamps[0]]);
     assert.deepEqual(runtime.pendingScores, []);
   } finally {
     await disposeTestRuntime(runtime);
@@ -785,8 +646,8 @@ test("shutdown aborts an active score request and retries with a stable score ID
 });
 
 
-test("split score retries preserve envelope IDs after a partial HTTP failure", async () => {
-  const requestBatches: Array<Array<{ id: string }>> = [];
+test("split score retries preserve IDs and timestamps without replaying accepted prefixes", async () => {
+  const requestBatches: Array<Array<{ id: string; timestamp: string }>> = [];
   const originalFetch = globalThis.fetch;
   const originalWarn = console.warn;
   const previousConfig = state.config;
@@ -803,12 +664,12 @@ test("split score retries preserve envelope IDs after a partial HTTP failure", a
     },
   });
   globalThis.fetch = (async (_input, init) => {
-    const body = JSON.parse(String(init?.body)) as { batch: Array<{ id: string }> };
-    requestBatches.push(body.batch);
+    const body = JSON.parse(String(init?.body)) as Array<{ id: string; timestamp: string }>;
+    requestBatches.push(body);
     if (requestBatches.length === 2) {
       return new Response("temporary failure", { status: 503 });
     }
-    return new Response(JSON.stringify({ errors: [] }), { status: 207 });
+    return new Response(JSON.stringify({ accepted: body.length, rejected: 0, errors: [] }), { status: 207 });
   }) as typeof fetch;
   console.warn = () => {};
 
@@ -816,16 +677,14 @@ test("split score retries preserve envelope IDs after a partial HTTP failure", a
     state.config = { ...runtime.runtimeConfig! };
     __setRuntimeForTest(runtime, 5_000);
     await forceShutdownRuntime();
-    assert.equal(runtime.pendingScores?.length, 100);
+    assert.equal(runtime.pendingScores?.length, 100 - requestBatches[0].length);
 
     __setRuntimeForTest(runtime, 5_000);
     await forceShutdownRuntime();
 
-    assert.equal(requestBatches.length, 4);
-    assert.deepEqual(
-      requestBatches.slice(0, 2).flat().map((event) => event.id),
-      requestBatches.slice(2).flat().map((event) => event.id),
-    );
+    assert.equal(requestBatches.length, 3);
+    assert.equal(new Set(requestBatches.slice(0, 2).flat().map(score => score.id)).size, 100);
+    assert.deepEqual(requestBatches[1], requestBatches[2]);
     assert.deepEqual(runtime.pendingScores, []);
   } finally {
     await disposeTestRuntime(runtime);
@@ -858,7 +717,7 @@ test("shutdown sends queued scores before a stalled OTel flush", async () => {
   });
   globalThis.fetch = (async () => {
     calls.push("score");
-    return new Response(JSON.stringify({ errors: [] }), { status: 200 });
+    return new Response(JSON.stringify({ message: "Accepted" }), { status: 202 });
   }) as typeof fetch;
 
   try {
@@ -961,8 +820,13 @@ test("score shutdown timeout bounds a pending fetch that ignores abort", async (
   }
 });
 
-test("scores are buffered instead of starting an unbounded SDK request", async () => {
-  let scoreCreateCalls = 0;
+test("scores below the flush threshold are buffered without a network request", async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => {
+    requests++;
+    throw new Error("unexpected immediate score request");
+  };
   const runtime = {
     startObservation: (() => {
       throw new Error("not used");
@@ -970,13 +834,6 @@ test("scores are buffered instead of starting an unbounded SDK request", async (
     propagateAttributes: (() => {
       throw new Error("not used");
     }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {
-      score: {
-        create: () => {
-          scoreCreateCalls += 1;
-        },
-      },
-    },
     pendingScores: [],
   } satisfies LangfuseRuntime;
   const previousConfig = state.config;
@@ -987,7 +844,7 @@ test("scores are buffered instead of starting an unbounded SDK request", async (
 
     await sendScore("turn_count", 1, { traceId: "trace-1" });
 
-    assert.equal(scoreCreateCalls, 0);
+    assert.equal(requests, 0);
     assert.deepEqual(runtime.pendingScores, [{
       name: "turn_count",
       value: 1,
@@ -999,6 +856,7 @@ test("scores are buffered instead of starting an unbounded SDK request", async (
   } finally {
     __setRuntimeForTest(null);
     state.config = previousConfig;
+    globalThis.fetch = originalFetch;
   }
 });
 
@@ -1011,7 +869,6 @@ test("score flush uses the runtime's original config after global config is clea
     propagateAttributes: (() => {
       throw new Error("not used");
     }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {},
     runtimeConfig: {
       publicKey: "pk-old",
       secretKey: "sk-old",
@@ -1033,8 +890,8 @@ test("score flush uses the runtime's original config after global config is clea
       url: String(input),
       authorization: headers.get("Authorization"),
     });
-    return new Response(JSON.stringify({ successes: [], errors: [] }), {
-      status: 200,
+    return new Response(JSON.stringify({ message: "Accepted" }), {
+      status: 202,
       headers: { "Content-Type": "application/json" },
     });
   }) as typeof fetch;
@@ -1046,7 +903,7 @@ test("score flush uses the runtime's original config after global config is clea
     await forceShutdownRuntime();
 
     assert.deepEqual(requests, [{
-      url: "https://old.example.com/api/public/ingestion",
+      url: "https://old.example.com/api/public/scores",
       authorization: `Basic ${Buffer.from("pk-old:sk-old").toString("base64")}`,
     }]);
   } finally {
@@ -1056,7 +913,7 @@ test("score flush uses the runtime's original config after global config is clea
   }
 });
 
-test("score flush logs per-event ingestion errors", async () => {
+test("score flush reports partial rejection without reflecting server error details", async () => {
   const runtime = {
     startObservation: (() => {
       throw new Error("not used");
@@ -1064,7 +921,6 @@ test("score flush logs per-event ingestion errors", async () => {
     propagateAttributes: (() => {
       throw new Error("not used");
     }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {},
     runtimeConfig: {
       publicKey: "pk-test",
       secretKey: "sk-test",
@@ -1082,8 +938,8 @@ test("score flush logs per-event ingestion errors", async () => {
   const originalWarn = console.warn;
   const warnings: unknown[][] = [];
   globalThis.fetch = (async () => new Response(JSON.stringify({
-    successes: [],
-    errors: [{ id: "event-1", status: 400, message: "invalid score" }],
+    accepted: 0, rejected: 1,
+    errors: [{ message: "private-server-error" }],
   }), {
     status: 207,
     headers: { "Content-Type": "application/json" },
@@ -1095,571 +951,13 @@ test("score flush logs per-event ingestion errors", async () => {
     await forceShutdownRuntime();
 
     assert.equal(warnings.length, 1);
-    assert.match(String(warnings[0][0]), /reported errors/i);
+    assert.match(String(warnings[0][0]), /delivery failed/i);
+    assert.match(String(warnings[0][1]), /rejected/i);
+    assert.doesNotMatch(String(warnings[0]), /private-server-error/);
   } finally {
     __setRuntimeForTest(null);
     globalThis.fetch = originalFetch;
     console.warn = originalWarn;
-  }
-});
-
-test("REST fallback skips legacy ingestion when the legacy trace API is unavailable", async () => {
-  const requests: Array<{ method: string; url: string }> = [];
-  const runtime = createTestRuntime({
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "v4-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-      },
-      observations: [],
-      observationById: new Map(),
-      attempted: false,
-    },
-  });
-
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input, init) => {
-    requests.push({ method: init?.method ?? "GET", url: String(input) });
-    return new Response(null, { status: 404 });
-  }) as typeof fetch;
-
-  try {
-    __setRuntimeForTest(runtime, 2_000);
-    await forceShutdownRuntime();
-
-    assert.deepEqual(requests, [
-      { method: "GET", url: "https://example.com/api/public/traces/v4-trace" },
-      { method: "GET", url: "https://example.com/api/public/traces?limit=1" },
-    ]);
-  } finally {
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("REST fallback fails closed when legacy API capability is ambiguous", async () => {
-  const requests: Array<{ method: string; url: string }> = [];
-  const runtime = createTestRuntime({
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "ambiguous-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-      },
-      observations: [],
-      observationById: new Map(),
-      attempted: false,
-    },
-  });
-
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input);
-    requests.push({ method: init?.method ?? "GET", url });
-    return new Response(null, { status: url.endsWith("?limit=1") ? 500 : 404 });
-  }) as typeof fetch;
-
-  try {
-    __setRuntimeForTest(runtime, 2_000);
-    await forceShutdownRuntime();
-
-    assert.deepEqual(requests, [
-      { method: "GET", url: "https://example.com/api/public/traces/ambiguous-trace" },
-      { method: "GET", url: "https://example.com/api/public/traces?limit=1" },
-    ]);
-  } finally {
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("REST fallback stops after a trace is visible", async () => {
-  const requests: Array<{ method: string; url: string }> = [];
-  const runtime = createTestRuntime({
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "visible-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-      },
-      observations: [],
-      observationById: new Map(),
-      attempted: false,
-    },
-  });
-
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input, init) => {
-    requests.push({ method: init?.method ?? "GET", url: String(input) });
-    return new Response(JSON.stringify({ id: "visible-trace" }), { status: 200 });
-  }) as typeof fetch;
-
-  try {
-    __setRuntimeForTest(runtime, 2_000);
-    await forceShutdownRuntime();
-
-    assert.deepEqual(requests, [
-      { method: "GET", url: "https://example.com/api/public/traces/visible-trace" },
-    ]);
-  } finally {
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("REST fallback checks legacy API capability and ingests a missing trace", async () => {
-  const requests: Array<{ method: string; url: string; body?: string }> = [];
-  const runtime = {
-    startObservation: (() => {
-      throw new Error("not used");
-    }) as LangfuseRuntime["startObservation"],
-    propagateAttributes: (() => {
-      throw new Error("not used");
-    }) as LangfuseRuntime["propagateAttributes"],
-    scoreClient: {},
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "fallback-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-        userId: "user-123",
-      },
-      observations: [],
-      observationById: new Map(),
-      attempted: false,
-    },
-  } satisfies LangfuseRuntime;
-
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input, init) => {
-    const method = init?.method ?? "GET";
-    const url = String(input);
-    requests.push({
-      method,
-      url,
-      body: typeof init?.body === "string" ? init.body : undefined,
-    });
-    if (method === "GET") {
-      if (url === "https://example.com/api/public/traces?limit=1") {
-        return new Response(JSON.stringify({ data: [] }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return new Response(null, { status: 404 });
-    }
-    return new Response(JSON.stringify({ successes: [], errors: [] }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  }) as typeof fetch;
-
-  try {
-    __setRuntimeForTest(runtime, 2_000);
-    await forceShutdownRuntime();
-
-    assert.ok(requests.some((request) =>
-      request.method === "GET"
-      && request.url === "https://example.com/api/public/traces/fallback-trace"));
-    assert.equal(requests.filter((request) =>
-      request.method === "GET"
-      && request.url === "https://example.com/api/public/traces?limit=1").length, 1);
-    const ingestion = requests.find((request) => request.method === "POST");
-    assert.equal(ingestion?.url, "https://example.com/api/public/ingestion");
-    assert.match(ingestion?.body ?? "", /"type":"trace-create"/);
-    assert.match(ingestion?.body ?? "", /"userId":"user-123"/);
-  } finally {
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("REST fallback splits oversized ingestion payloads into byte-bounded batches", async () => {
-  const previousBatchBytes = process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES;
-  const previousMaxString = process.env.PI_LANGFUSE_MAX_STRING_LENGTH;
-  const previousTotalBytes = process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES;
-  const inbound: Array<{ body: unknown }> = [];
-  const originalFetch = globalThis.fetch;
-  const runtime = createTestRuntime({
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "oversized-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-      },
-      observations: Array.from({ length: 8 }, (_, index) => ({
-        id: `obs-${index}`,
-        traceId: "oversized-trace",
-        type: "GENERATION" as const,
-        name: `generation-${index}`,
-        startTime: new Date().toISOString(),
-        input: "x".repeat(200_000),
-      })),
-      observationById: new Map(),
-      attempted: false,
-    },
-  });
-  // Batch budget of 1MB forces multiple POSTs out of ~1.6MB of observations.
-  process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES = `${1024 * 1024}`;
-  process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES = `${32 * 1024 * 1024}`;
-  globalThis.fetch = (async (input, init) => {
-    const method = init?.method ?? "GET";
-    const url = String(input);
-    if (method === "POST") {
-      inbound.push({ body: JSON.parse(String(init?.body)) });
-      return new Response(JSON.stringify({ successes: [], errors: [] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-    if (url.endsWith("?limit=1")) {
-      return new Response(JSON.stringify({ data: [] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-    return new Response(null, { status: 404 });
-  }) as typeof fetch;
-
-  try {
-    // Keep synthetic large payloads large after mandatory REST sanitization.
-    process.env.PI_LANGFUSE_MAX_STRING_LENGTH = "off";
-    __setRuntimeForTest(runtime, 2_000);
-    await forceShutdownRuntime();
-
-    assert.ok(inbound.length >= 2, `expected chunked ingestion, got ${inbound.length} POST(s)`);
-    for (const request of inbound) {
-      const bytes = Buffer.byteLength(JSON.stringify(request.body), "utf8");
-      assert.ok(
-        bytes <= 1024 * 1024,
-        `batch body ${bytes} bytes exceeds the configured 1MB budget`,
-      );
-    }
-    const eventIds = inbound
-      .flatMap((request) => (request.body as { batch?: Array<{ type: string }> }).batch ?? [])
-      .map((entry) => (entry as { type: string }).type);
-    assert.equal(eventIds.filter((type) => type === "trace-create").length, 1);
-    assert.equal(eventIds.filter((type) => type === "generation-create").length, 8);
-  } finally {
-    if (previousMaxString === undefined) delete process.env.PI_LANGFUSE_MAX_STRING_LENGTH;
-    else process.env.PI_LANGFUSE_MAX_STRING_LENGTH = previousMaxString;
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-    if (previousBatchBytes === undefined) {
-      delete process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES;
-    } else {
-      process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES = previousBatchBytes;
-    }
-    if (previousTotalBytes === undefined) {
-      delete process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES;
-    } else {
-      process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES = previousTotalBytes;
-    }
-  }
-});
-
-test("REST fallback warns and skips ingestion when the total payload exceeds the ceiling", async () => {
-  const previousMaxString = process.env.PI_LANGFUSE_MAX_STRING_LENGTH;
-  const previousTotalBytes = process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES;
-  const previousBatchBytes = process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES;
-  let postCalls = 0;
-  const originalFetch = globalThis.fetch;
-  const originalWarn = console.warn;
-  const warnings: unknown[][] = [];
-  const runtime = createTestRuntime({
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "oversized-trace",
-        timestamp: new Date().toISOString(),
-        name: "pi-agent",
-      },
-      observations: Array.from({ length: 3 }, (_, index) => ({
-        id: `obs-${index}`,
-        traceId: "oversized-trace",
-        type: "SPAN" as const,
-        name: `span-${index}`,
-        startTime: new Date().toISOString(),
-        input: "y".repeat(1_000_000),
-      })),
-      observationById: new Map(),
-      attempted: false,
-    },
-  });
-  process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES = `${2 * 1024 * 1024}`;
-  process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES = `${1024 * 1024}`;
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input);
-    if ((init?.method ?? "GET") === "POST") {
-      postCalls += 1;
-      return new Response(JSON.stringify({ successes: [], errors: [] }), { status: 200 });
-    }
-    if (url.endsWith("?limit=1")) {
-      return new Response(JSON.stringify({ data: [] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-    return new Response(null, { status: 404 });
-  }) as typeof fetch;
-  console.warn = (...args: unknown[]) => warnings.push(args);
-
-  try {
-    // Keep synthetic large payloads large after mandatory REST sanitization.
-    process.env.PI_LANGFUSE_MAX_STRING_LENGTH = "off";
-    __setRuntimeForTest(runtime, 2_000);
-    await forceShutdownRuntime();
-
-    assert.equal(postCalls, 0);
-    assert.ok(warnings.length >= 1, "expected a warning about the oversized fallback payload");
-    assert.match(String(warnings[0]?.[0] ?? ""), /fallback payload/i);
-  } finally {
-    if (previousMaxString === undefined) delete process.env.PI_LANGFUSE_MAX_STRING_LENGTH;
-    else process.env.PI_LANGFUSE_MAX_STRING_LENGTH = previousMaxString;
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-    console.warn = originalWarn;
-    if (previousTotalBytes === undefined) {
-      delete process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES;
-    } else {
-      process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES = previousTotalBytes;
-    }
-    if (previousBatchBytes === undefined) {
-      delete process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES;
-    } else {
-      process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES = previousBatchBytes;
-    }
-  }
-});
-
-test("REST fallback splits payloads above 4.5 MB into ordered byte-safe requests", async () => {
-  const attemptedBodies: string[] = [];
-  const acceptedBodies: string[] = [];
-  const timestamp = new Date().toISOString();
-  const previousMaxString = process.env.PI_LANGFUSE_MAX_STRING_LENGTH;
-  const runtime = createTestRuntime({
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "fallback-trace",
-        timestamp,
-        name: "pi-agent",
-      },
-      observations: Array.from({ length: 4 }, (_, index) => ({
-        id: `observation-${index + 1}`,
-        traceId: "fallback-trace",
-        type: "SPAN",
-        name: `span-${index + 1}`,
-        startTime: timestamp,
-        output: "🙂".repeat(300_000),
-      })),
-      observationById: new Map(),
-      attempted: false,
-    },
-  });
-  const originalFetch = globalThis.fetch;
-  const originalWarn = console.warn;
-  console.warn = () => {};
-  globalThis.fetch = (async (input, init) => {
-    if ((init?.method ?? "GET") === "GET") {
-      return new Response(null, { status: String(input).includes("?limit=1") ? 200 : 404 });
-    }
-    const body = String(init?.body);
-    attemptedBodies.push(body);
-    if (Buffer.byteLength(body) > 3_500_000) {
-      return new Response("Body too large", { status: 413 });
-    }
-    return new Promise<Response>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        acceptedBodies.push(body);
-        resolve(new Response(JSON.stringify({ successes: [], errors: [] }), {
-          status: 207,
-          headers: { "Content-Type": "application/json" },
-        }));
-      }, 350);
-      init?.signal?.addEventListener("abort", () => {
-        clearTimeout(timeout);
-        reject(new DOMException("Aborted", "AbortError"));
-      }, { once: true });
-    });
-  }) as typeof fetch;
-
-  try {
-    process.env.PI_LANGFUSE_MAX_STRING_LENGTH = "off";
-    __setRuntimeForTest(runtime);
-    await forceShutdownRuntime();
-
-    const attemptedBatches = attemptedBodies.map((body) => JSON.parse(body).batch as Array<{ body: { id: string } }>);
-    const unsplitBody = JSON.stringify({ batch: attemptedBatches.flat() });
-    assert.ok(Buffer.byteLength(unsplitBody) > 4_500_000);
-    assert.equal(attemptedBodies.length, 2);
-    assert.equal(acceptedBodies.length, 2);
-    assert.ok(attemptedBodies.every((body) => Buffer.byteLength(body) <= 3_000_000));
-    assert.deepEqual(
-      acceptedBodies.flatMap((body) => (
-        JSON.parse(body).batch as Array<{ body: { id: string } }>
-      )).map((event) => event.body.id),
-      ["fallback-trace", "observation-1", "observation-2", "observation-3", "observation-4"],
-    );
-  } finally {
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-    console.warn = originalWarn;
-    if (previousMaxString === undefined) {
-      delete process.env.PI_LANGFUSE_MAX_STRING_LENGTH;
-    } else {
-      process.env.PI_LANGFUSE_MAX_STRING_LENGTH = previousMaxString;
-    }
-  }
-});
-
-test("REST fallback has no default total-size drop and clamps oversized batch configuration", async () => {
-  const previous = { ...process.env };
-  const originalFetch = globalThis.fetch;
-  const bodies: string[] = [];
-  const timestamp = new Date().toISOString();
-  try {
-    delete process.env.PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES;
-    process.env.PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES = "50000000";
-    process.env.PI_LANGFUSE_MAX_STRING_LENGTH = "off";
-    globalThis.fetch = (async (input, init) => {
-      if ((init?.method ?? "GET") === "GET") {
-        return new Response(null, { status: String(input).includes("?limit=1") ? 200 : 404 });
-      }
-      bodies.push(String(init?.body));
-      return new Response(JSON.stringify({ errors: [] }), { status: 200 });
-    }) as typeof fetch;
-    __setRuntimeForTest(createTestRuntime({
-      runtimeConfig: { publicKey: "test", secretKey: "test", host: "https://example.com" },
-      restFallback: {
-        trace: { id: "large-total", timestamp, name: "pi-agent" },
-        observations: Array.from({ length: 18 }, (_, i) => ({
-          id: `obs-${i}`, traceId: "large-total", type: "SPAN", name: "span", startTime: timestamp,
-          output: "x".repeat(2_000_000),
-        })),
-        observationById: new Map(), attempted: false,
-      },
-    }), 10_000);
-    await forceShutdownRuntime();
-    assert.equal(bodies.flatMap((body) => JSON.parse(body).batch).length, 19);
-    assert.ok(bodies.every((body) => Buffer.byteLength(body) <= 3_000_000));
-  } finally {
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-    for (const key of ["PI_LANGFUSE_MAX_FALLBACK_TOTAL_BYTES", "PI_LANGFUSE_MAX_INGESTION_BATCH_BYTES", "PI_LANGFUSE_MAX_STRING_LENGTH"]) {
-      if (previous[key] === undefined) delete process.env[key];
-      else process.env[key] = previous[key];
-    }
-  }
-});
-
-test("REST fallback reports an oversized event and still sends later events", async () => {
-  const requestBodies: string[] = [];
-  const timestamp = new Date().toISOString();
-  const previousMaxString = process.env.PI_LANGFUSE_MAX_STRING_LENGTH;
-  const runtime = createTestRuntime({
-    runtimeConfig: {
-      publicKey: "pk-test",
-      secretKey: "sk-test",
-      host: "https://example.com",
-    },
-    restFallback: {
-      trace: {
-        id: "fallback-trace",
-        timestamp,
-        name: "pi-agent",
-      },
-      observations: [
-        {
-          id: "oversized-observation",
-          traceId: "fallback-trace",
-          type: "SPAN",
-          name: "oversized",
-          startTime: timestamp,
-          output: "x".repeat(3_000_000),
-        },
-        {
-          id: "later-observation",
-          traceId: "fallback-trace",
-          type: "SPAN",
-          name: "later",
-          startTime: timestamp,
-          output: "small",
-        },
-      ],
-      observationById: new Map(),
-      attempted: false,
-    },
-  });
-  const originalFetch = globalThis.fetch;
-  const originalWarn = console.warn;
-  console.warn = () => {};
-  globalThis.fetch = (async (input, init) => {
-    if ((init?.method ?? "GET") === "GET") {
-      return new Response(null, { status: String(input).includes("?limit=1") ? 200 : 404 });
-    }
-    requestBodies.push(String(init?.body));
-    return new Response(JSON.stringify({ successes: [], errors: [] }), {
-      status: 207,
-      headers: { "Content-Type": "application/json" },
-    });
-  }) as typeof fetch;
-
-  try {
-    process.env.PI_LANGFUSE_MAX_STRING_LENGTH = "off";
-    __setRuntimeForTest(runtime, 5_000);
-    await forceShutdownRuntime();
-
-    const eventIds = requestBodies.flatMap((body) => (
-      JSON.parse(body).batch as Array<{ body: { id: string } }>
-    ).map((event) => event.body.id));
-    assert.deepEqual(eventIds, ["fallback-trace", "later-observation"]);
-    assert.ok(requestBodies.every((body) => Buffer.byteLength(body) <= 3_000_000));
-    assert.equal(getLastRuntimeError()?.scope, "REST fallback ingestion");
-    assert.match(getLastRuntimeError()?.message ?? "", /batch index 1.*exceeds.*3,000,000 byte/i);
-  } finally {
-    __setRuntimeForTest(null);
-    globalThis.fetch = originalFetch;
-    console.warn = originalWarn;
-    if (previousMaxString === undefined) {
-      delete process.env.PI_LANGFUSE_MAX_STRING_LENGTH;
-    } else {
-      process.env.PI_LANGFUSE_MAX_STRING_LENGTH = previousMaxString;
-    }
   }
 });
 
@@ -1708,7 +1006,8 @@ test("child observations inherit every propagated trace attribute so v4 filters 
         traceName: "pi-agent",
         version: "1.5.16",
         tags: ["pi", "cli"],
-        metadata: { model: "claude-sonnet-4", provider: "anthropic" },
+        metadata: { model: "claude-sonnet-4", provider: "anthropic", attempt: 3,
+          enabled: true, nested: { key: "value" }, jsonText: '{"quoted":true}' },
       },
       () => runtime.startObservation("pi-agent", { input: "hi" }, { asType: "agent" } as any),
     );
@@ -1731,8 +1030,12 @@ test("child observations inherit every propagated trace attribute so v4 filters 
       assert.equal(attributes["langfuse.trace.name"], "pi-agent", `${name} must carry langfuse.trace.name`);
       assert.equal(attributes["langfuse.version"], "1.5.16", `${name} must carry langfuse.version`);
       assert.deepEqual(attributes["langfuse.trace.tags"], ["pi", "cli"], `${name} must carry langfuse.trace.tags`);
-      assert.equal(attributes["langfuse.trace.metadata.model"], "claude-sonnet-4", `${name} must carry trace metadata`);
-      assert.equal(attributes["langfuse.trace.metadata.provider"], "anthropic", `${name} must carry trace metadata`);
+      // SDK v6 JSON-encodes metadata values exactly once on every span.
+      for (const [key, expected] of Object.entries({ model: "claude-sonnet-4", provider: "anthropic",
+        attempt: 3, enabled: true, nested: { key: "value" }, jsonText: '{"quoted":true}' })) {
+        assert.deepEqual(JSON.parse(attributes[`langfuse.trace.metadata.${key}`] as string), expected,
+          `${name} must preserve decoded trace metadata ${key}`);
+      }
     }
 
     for (const observation of [turn, generation, tool]) {
@@ -1801,7 +1104,7 @@ test("child observations inherit from their parent only, not from the ambient OT
     assert.equal(attributes["langfuse.trace.name"], "pi-agent");
     assert.equal(attributes["langfuse.version"], "1.5.16");
     assert.deepEqual(attributes["langfuse.trace.tags"], ["pi"], "tags must not be merged with the ambient context");
-    assert.equal(attributes["langfuse.trace.metadata.model"], "claude-sonnet-4");
+    assert.equal(JSON.parse(attributes["langfuse.trace.metadata.model"] as string), "claude-sonnet-4");
     assert.equal(
       attributes["langfuse.trace.metadata.intruder"],
       undefined,

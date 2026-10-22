@@ -42,7 +42,7 @@ async function withState(fn: () => Promise<void>) {
   clearAllSessionStates();
   state.config = { publicKey: "pk_test", secretKey: "sk_test", host: "https://example.com",
     capturePolicy: createCapturePolicy({ LANGFUSE_PRIVACY_PRESET: "metadata-only" }) };
-  __setRuntimeForTest({ startObservation: () => new Observation(), propagateAttributes: (_attrs, fn) => fn(), scoreClient: {} });
+  __setRuntimeForTest({ startObservation: () => new Observation(), propagateAttributes: (_attrs, fn) => fn(), });
   try { await runWithSession("pi-1", fn); }
   finally { __setRuntimeForTest(null); clearAllSessionStates(); state.config = previousConfig; }
 }
@@ -168,7 +168,6 @@ test("real Pi 1.0 runtime routes models and accounts for nested tool usage once"
   __setRuntimeForTest({
     startObservation(name, body) { const root = new Observation(name, body); roots.push(root); return root; },
     propagateAttributes: (_attrs, fn) => fn(),
-    scoreClient: {},
     pendingScores: scores as any,
     scoreFlushAt: 1000,
   });

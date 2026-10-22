@@ -28,7 +28,6 @@ const runtime = {
   propagateAttributes: (() => {
     throw new Error("not used");
   }) as LangfuseRuntime["propagateAttributes"],
-  scoreClient: {},
   runtimeConfig: { ...state.config },
   pendingScores: [],
   scoreFlushAt: 1,

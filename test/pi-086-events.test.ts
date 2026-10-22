@@ -47,7 +47,6 @@ function makeRuntime(): LangfuseRuntime {
     startObservation: (name, body) => new FakeObservation({ ...body, metadata: { ...body?.metadata, name } }),
     propagateAttributes: (_attributes, fn) => fn(),
     withRootContext: (fn) => fn(),
-    scoreClient: {},
   };
 }
 

@@ -70,7 +70,6 @@ function setup(env: EnvLike = {}, limits: PayloadLimits = DEFAULT_LIMITS) {
   const runtime: LangfuseRuntime = {
     startObservation: () => new FakeObservation(),
     propagateAttributes: (_params, fn) => fn(),
-    scoreClient: {},
   };
   __setRuntimeForTest(runtime);
   return root;

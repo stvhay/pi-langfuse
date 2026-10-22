@@ -338,15 +338,15 @@ async function requestJson(
   path: string,
   params: Record<string, string | number | undefined>,
   signal?: AbortSignal,
+  config = state.config,
 ): Promise<JsonRequestResult> {
-  const config = state.config;
   if (!config) return { requestGap: gap(scope, "config-unavailable") };
   if (signal?.aborted) return { requestGap: gap(scope, "aborted") };
 
   const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   try {
-    const url = new URL(path, `${config.host.replace(/\/+$/, "")}/`);
+    const url = new URL(path.replace(/^\/+/, ""), `${config.host.replace(/\/+$/, "")}/`);
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
@@ -386,9 +386,78 @@ function validTotal(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
-async function readPageEndpoint(
+function decodeObservationIo(row: LangfuseEvidenceRow): LangfuseEvidenceRow {
+  const result = { ...row };
+  for (const field of ["input", "output"]) {
+    if (typeof result[field] === "string") {
+      try {
+        // v2 returns JSON text. Decode once: a JSON-looking user string stays a string.
+        result[field] = JSON.parse(result[field] as string);
+      } catch {
+        // Preserve plain text, explicit null, and absent fields independently.
+      }
+    }
+  }
+  return result;
+}
+
+function validRootTime(value: unknown): value is string {
+  if (typeof value !== "string"
+    || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
+    || !Number.isFinite(Date.parse(value))) return false;
+  // Date.parse normalizes impossible calendar dates such as February 30.
+  const day = value.slice(0, 10);
+  return Number(value.slice(0, 4)) > 0 && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
+}
+
+function groupTraceRows(rows: LangfuseEvidenceRow[], gaps: QualityPortGap[]): LangfuseEvidenceRow[] {
+  const groups = new Map<string, LangfuseEvidenceRow[]>();
+  const note = (code: string) => {
+    if (!gaps.some(item => item.code === code)) gaps.push(gap("traces", code));
+  };
+  for (const row of rows) {
+    if (typeof row.traceId !== "string" || !row.traceId) {
+      note("trace-id-unavailable");
+      continue;
+    }
+    const group = groups.get(row.traceId) ?? [];
+    group.push(row);
+    groups.set(row.traceId, group);
+  }
+  return [...groups].map(([id, observations]) => {
+    const physicalRoots = observations.filter(row => row.parentObservationId === null);
+    const roots = physicalRoots.length ? physicalRoots : observations.filter(row => row.isRootObservation === true);
+    const root = roots.length === 1 ? roots[0] : undefined;
+    if (!root) note(roots.length ? "ambiguous-root" : "root-unavailable");
+    const context: Record<string, unknown> = root ? { ...root } : {};
+    if (!root) {
+      for (const field of ["traceName", "sessionId", "userId", "tags", "release", "environment", "version", "public", "bookmarked"]) {
+        const values = observations.filter(row => Object.hasOwn(row, field)).map(row => row[field]);
+        const distinct = new Set(values.map(value => JSON.stringify(value)));
+        if (distinct.size === 1) context[field] = values[0];
+        else if (distinct.size > 1) note("conflicting-trace-context");
+      }
+    }
+    const trace: Record<string, unknown> = { id };
+    for (const field of ["sessionId", "userId", "tags", "release", "environment", "version", "public", "bookmarked"]) {
+      if (Object.hasOwn(context, field)) trace[field] = context[field];
+    }
+    if (context.traceName !== undefined) trace.name = context.traceName;
+    else if (root && Object.hasOwn(root, "name")) trace.name = root.name;
+    if (root) {
+      if (validRootTime(root.startTime)) trace.timestamp = root.startTime;
+      else note("root-time-unavailable");
+      for (const field of ["input", "output", "metadata"]) {
+        if (Object.hasOwn(root, field)) trace[field] = root[field];
+      }
+    }
+    // Child IO/metadata and partial sums are not substitutes for trace-level data.
+    return trace;
+  });
+}
+
+async function readObservationEndpoint(
   scope: "traces" | "observations",
-  path: string,
   query: TraceEvidenceQuery | ObservationEvidenceQuery,
   filters: Record<string, string>,
 ): Promise<BoundedEvidencePage> {
@@ -396,107 +465,96 @@ async function readPageEndpoint(
   const requestedLimit = positiveInteger(query.limit, "Evidence limit");
   const limit = appliedLimit(requestedLimit);
   const size = pageLimit(query.pageSize, limit);
-  const items: LangfuseEvidenceRow[] = [];
+  const rows: LangfuseEvidenceRow[] = [];
   const gaps: QualityPortGap[] = [];
-  let page = 1;
-  let totalAvailable: number | undefined;
-  let totalPagesAvailable: number | undefined;
-  let previousPage: string | undefined;
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
   let complete = false;
-  let nextCursor: string | undefined;
+  let scanned = 0;
+  const config = state.config ? { ...state.config } : null;
 
-  while (items.length < limit) {
-    const result = await requestJson(scope, path, {
-      ...(scope === "observations"
-        ? { fromStartTime: query.fromTimestamp, toStartTime: query.toTimestamp }
-        : { fromTimestamp: query.fromTimestamp, toTimestamp: query.toTimestamp }),
+  // Bound observations scanned, not just distinct trace IDs. Many children must
+  // never turn a small trace query into unbounded requests or payload retention.
+  while (scanned < limit) {
+    const requestedPageLimit = Math.min(size, limit - scanned);
+    const result = await requestJson(scope, "/api/public/v2/observations", {
+      fromStartTime: query.fromTimestamp,
+      toStartTime: query.toTimestamp,
+      fields: scope === "traces"
+        ? "core,basic,io,metadata,trace_context"
+        : "core,basic,time,io,metadata,model,usage,prompt,metrics,trace_context",
       ...filters,
-      limit: Math.min(size, limit - items.length),
-      page,
-    }, query.signal);
+      limit: requestedPageLimit,
+      cursor,
+    }, query.signal, config);
     if (!result.payload) {
       gaps.push(result.requestGap!);
       break;
     }
-
-    const rows = responseRows(result.payload);
+    const pageRows = responseRows(result.payload);
     const meta = responseMeta(result.payload);
-    if (!rows || !meta) {
+    if (!pageRows || !meta) {
       gaps.push(gap(scope, "malformed-response"));
       break;
     }
-    const signature = JSON.stringify(rows);
-    if (rows.length > 0 && signature === previousPage) {
-      gaps.push(gap(scope, "non-advancing-page"));
-      nextCursor = `page:${page}`;
-      break;
-    }
-    previousPage = signature;
-    const remaining = limit - items.length;
-    const requestedPageLimit = Math.min(size, remaining);
-    const overrun = rows.length > requestedPageLimit;
-    items.push(...rows.slice(0, remaining));
-
-    const rawTotal = meta.totalItems;
-    const rawPages = meta.totalPages;
-    if (rawTotal !== undefined) {
-      if (!validTotal(rawTotal) || rawTotal < items.length || (totalAvailable !== undefined && rawTotal !== totalAvailable)) {
-        gaps.push(gap(scope, "malformed-metadata"));
-        break;
+    const overrun = pageRows.length > requestedPageLimit;
+    const accepted = pageRows.slice(0, requestedPageLimit);
+    scanned += accepted.length;
+    let invalidRows = false;
+    for (const row of accepted) {
+      const identity = JSON.stringify([row.traceId, row.id]);
+      if (typeof row.id !== "string" || !row.id) {
+        gaps.push(gap(scope, "malformed-response"));
+        invalidRows = true;
+      } else if (seenIds.has(identity)) {
+        gaps.push(gap(scope, "non-advancing-page"));
+        invalidRows = true;
+      } else if (filters.traceId && row.traceId !== filters.traceId) {
+        gaps.push(gap(scope, "unexpected-trace"));
+        invalidRows = true;
+      } else {
+        seenIds.add(identity);
+        rows.push(decodeObservationIo(row));
       }
-      totalAvailable = rawTotal;
     }
-    const totalPages = rawPages === undefined
-      ? undefined
-      : validTotal(rawPages) ? rawPages : Number.NaN;
-    if (
-      Number.isNaN(totalPages)
-      || (totalPages === 0 && totalAvailable !== 0)
-      || (totalPages !== undefined && totalPagesAvailable !== undefined && totalPages !== totalPagesAvailable)
-      || (totalAvailable === undefined && totalPages === undefined)
-    ) {
+    const next = meta.cursor;
+    if (next !== undefined && next !== null && (typeof next !== "string" || !next || next.length > 8_192)) {
       gaps.push(gap(scope, "malformed-metadata"));
+      cursor = undefined;
       break;
     }
-    if (totalPages !== undefined) totalPagesAvailable = totalPages;
+    cursor = typeof next === "string" ? next : undefined;
     if (overrun) {
       gaps.push(gap(scope, "limit-reached"));
-      nextCursor = `page:${page + 1}`;
+      // The service cursor skips omitted rows from this oversized response.
+      cursor = undefined;
       break;
     }
-
-    const serviceEnd =
-      (totalAvailable !== undefined && items.length >= totalAvailable)
-      || (totalPagesAvailable !== undefined && page >= totalPagesAvailable);
-    if (serviceEnd) {
-      complete = totalAvailable === undefined || items.length >= totalAvailable;
-      if (!complete) gaps.push(gap(scope, "incomplete-response"));
+    if (invalidRows) break;
+    if (cursor && seenCursors.has(cursor)) {
+      gaps.push(gap(scope, "non-advancing-cursor"));
       break;
     }
-    if (items.length >= limit) {
-      gaps.push(gap(scope, "limit-reached"));
-      nextCursor = `page:${page + 1}`;
+    if (!cursor) {
+      complete = true;
       break;
     }
-    if (rows.length === 0) {
+    seenCursors.add(cursor);
+    if (pageRows.length === 0) {
       gaps.push(gap(scope, "incomplete-response"));
       break;
     }
-    page++;
+    if (scanned >= limit) gaps.push(gap(scope, "limit-reached"));
   }
 
-  if (!complete && items.length >= limit && !gaps.some((item) => item.code === "limit-reached")) {
-    gaps.push(gap(scope, "limit-reached"));
-    nextCursor ??= `page:${page + 1}`;
-  }
-
+  const items = scope === "traces" ? groupTraceRows(rows, gaps) : rows;
   return {
     items,
     requestedLimit,
     appliedLimit: limit,
-    ...(totalAvailable !== undefined ? { totalAvailable } : {}),
-    ...(nextCursor ? { nextCursor } : {}),
-    complete,
+    ...(cursor && !complete ? { nextCursor: cursor } : {}),
+    complete: complete && gaps.length === 0,
     gaps,
   };
 }
@@ -514,6 +572,8 @@ async function readScores(query: ScoreEvidenceQuery): Promise<BoundedEvidencePag
   let cursor: string | undefined;
   let totalAvailable: number | undefined;
   let complete = false;
+  const seenCursors = new Set<string>();
+  const config = state.config ? { ...state.config } : null;
 
   while (items.length < limit) {
     const result = await requestJson("scores", "/api/public/v3/scores", {
@@ -525,7 +585,7 @@ async function readScores(query: ScoreEvidenceQuery): Promise<BoundedEvidencePag
       name: query.name,
       limit: Math.min(size, limit - items.length),
       cursor,
-    }, query.signal);
+    }, query.signal, config);
     if (!result.payload) {
       gaps.push(result.requestGap!);
       break;
@@ -555,7 +615,7 @@ async function readScores(query: ScoreEvidenceQuery): Promise<BoundedEvidencePag
       break;
     }
     const next = meta.cursor;
-    if (next !== undefined && next !== null && (typeof next !== "string" || !next || next === cursor)) {
+    if (next !== undefined && next !== null && (typeof next !== "string" || !next || seenCursors.has(next))) {
       gaps.push(gap("scores", "non-advancing-cursor"));
       break;
     }
@@ -568,6 +628,11 @@ async function readScores(query: ScoreEvidenceQuery): Promise<BoundedEvidencePag
       break;
     }
     cursor = next as string;
+    seenCursors.add(cursor);
+    if (rows.length === 0) {
+      gaps.push(gap("scores", "incomplete-response"));
+      break;
+    }
     if (items.length >= limit) {
       gaps.push(gap("scores", "limit-reached"));
       break;
@@ -701,11 +766,11 @@ async function readAnnotations(query: AnnotationEvidenceQuery): Promise<Annotati
 export function createServiceEvidencePort(): ServiceEvidencePort {
   return {
     traces(query) {
-      return readPageEndpoint("traces", "/api/public/traces", query, {});
+      return readObservationEndpoint("traces", query, {});
     },
     observations(query) {
       const traceId = requiredIdentifier(query.traceId, "Observation traceId");
-      return readPageEndpoint("observations", "/api/public/observations", query, { traceId });
+      return readObservationEndpoint("observations", query, { traceId });
     },
     scores: readScores,
     annotations: readAnnotations,

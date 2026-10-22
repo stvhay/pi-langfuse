@@ -1,0 +1,1340 @@
+{
+  "schema": 1,
+  "packages": [
+    {
+      "path": "node_modules/@earendil-works/pi-agent-core",
+      "name": "@earendil-works/pi-agent-core",
+      "version": "1.4.0",
+      "integrity": "sha512-PoKY84SKUwnt7S5QBZaGUqfNO1kjP3KHpHUA9QpFTj4cOjaVWMYIcBPJ6FDRCdE8Zen9OSECQUd0uUfVgtSmgA=="
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai",
+      "name": "@earendil-works/pi-ai",
+      "version": "1.4.0",
+      "integrity": "sha512-hQM/C4+1w8rHYACzDDf+0vQMnEnpzIop1tptIERVgR3ZeT/hHSzBNG8PaWPgxWQjqSeKCyBZSyp8uTT6eKK1pQ=="
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-codemode",
+      "name": "@earendil-works/pi-codemode",
+      "version": "1.4.0",
+      "integrity": "sha512-23CNAXpS9DuLzPMyYuvrXVVio46x4YhffCgCqaWmF7F5H8PooqjrQvX4ucF6M0BhUd+x2tV6r1J0dv8cCME4Cg=="
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-coding-agent",
+      "name": "@earendil-works/pi-coding-agent",
+      "version": "1.4.0",
+      "integrity": "sha512-Z41LpZ3yYHSC/UUps6Mr39UMFPwH8elhJBG9DY1P7kuzsE5qSK/6eMj2EHzO5evJRQWLbKSqUMw+4nCNtIyiQg=="
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-tui",
+      "name": "@earendil-works/pi-tui",
+      "version": "1.4.0",
+      "integrity": "sha512-4obPOjgOD7g4mGSlngIvxyujC1UPdmyI9zdVthbr8GufacFEX+Ce0+scPgHg++k2xj5+QjESM2d5TxvIuzCVmg=="
+    },
+    {
+      "path": "node_modules/@google/genai",
+      "name": "@google/genai",
+      "version": "2.30.0",
+      "integrity": "sha512-Gkv1ix8iZey/V3WF4lHaRS8C71P533jenDT/lA+fdPTCfXYfmCVHvo+0H5jTgzonqsmROQG7QpzLJkpoP/x7bg=="
+    },
+    {
+      "path": "node_modules/@types/node",
+      "name": "@types/node",
+      "version": "26.6.5",
+      "integrity": "sha512-uMzsv9stDdofIZBx4UGh4Z9ZgXnGC9seRDscilBcTHAeOFk67MZg/k9bWVfO+bk4qZmG+l52hRnLwUiH2LnJTg=="
+    },
+    {
+      "path": "node_modules/brace-expansion",
+      "name": "brace-expansion",
+      "version": "5.0.12",
+      "integrity": "sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ=="
+    },
+    {
+      "path": "node_modules/cross-spawn",
+      "name": "cross-spawn",
+      "version": "7.0.6",
+      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA=="
+    },
+    {
+      "path": "node_modules/fetch-blob",
+      "name": "fetch-blob",
+      "version": "4.0.0",
+      "integrity": "sha512-nPmnhRmpNMjYWnp9EBMGs6z5lq9RXed5W1vuZcECrsDVQInM8AMQSooVb3X183Aole60adzjWbH9qlRFWzDDTA=="
+    },
+    {
+      "path": "node_modules/formdata-polyfill",
+      "name": "formdata-polyfill",
+      "version": "4.0.10",
+      "integrity": "sha512-buewHzMvYL29jdeQTVILecSaZKnt/RJWjoZCF5OW60Z67/GmSLBkOFM7qh1PI3zFNtJbaZL5eQu1vLfazOwj4g=="
+    },
+    {
+      "path": "node_modules/gaxios",
+      "name": "gaxios",
+      "version": "8.3.1",
+      "integrity": "sha512-h4/R7ay7JFXU5kmAkp/Y4Y4Vmm7m83tD579GUgfQQsRRGQ4TzSedyHla6XgTWohQuVffT3ldN4FF6uCqlRGaEA=="
+    },
+    {
+      "path": "node_modules/json-bigint",
+      "name": "json-bigint",
+      "version": "1.0.0",
+      "integrity": "sha512-SiPv/8VpZuWbvLSMtTDU8hEfrZWg/mH/nV/b4o0CYbSxu1UIQPLdwKOCIyLQX+VIPO5vrLX3i8qtqFyhdPSUSQ=="
+    },
+    {
+      "path": "node_modules/json-schema-to-ts",
+      "name": "json-schema-to-ts",
+      "version": "3.1.1",
+      "integrity": "sha512-+DWg8jCJG2TEnpy7kOm/7/AxaYoaRbjVB4LFZLySZlWn8exGs3A4OLJR966cVvU26N7X9TWxl+Jsw7dzAqKT6g=="
+    },
+    {
+      "path": "node_modules/node-fetch",
+      "name": "node-fetch",
+      "version": "3.3.2",
+      "integrity": "sha512-dRB78srN/l6gqWulah9SrxeYnxeddIG30+GOqK/9OlLVyLg3HPnr6SqOWTWOXKRwC2eGYCkZ59NNuSgvSrpgOA=="
+    },
+    {
+      "path": "node_modules/openai",
+      "name": "openai",
+      "version": "7.41.0",
+      "integrity": "sha512-k8dr5CXaK8+3f6iOrjQQz7rw7zT3QQZZtI28KOnVmU5Q10vX+Iyik4cE20ohMmZ7EnumUVC7S6nmjEBd/wdlLg=="
+    },
+    {
+      "path": "node_modules/proper-lockfile",
+      "name": "proper-lockfile",
+      "version": "4.1.2",
+      "integrity": "sha512-TjNPblN4BwAWMXU8s9AEz4JmQxnD1NNL7bNOY/AKUzyamc379FWASUhc/K1pL2noVb+XmZKLL68cjzLsiOAMaA=="
+    },
+    {
+      "path": "node_modules/shebang-command",
+      "name": "shebang-command",
+      "version": "2.0.0",
+      "integrity": "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA=="
+    },
+    {
+      "path": "node_modules/standardwebhooks",
+      "name": "standardwebhooks",
+      "version": "1.1.1",
+      "integrity": "sha512-bCbX9ZEyFkWPsRz7Bl3NuQUJohmwGSev/yhr7vhaGPlc4AfIrspIRa6cPTBuI1ItmrTDJ4d/S2hCsfe4+vQGnQ=="
+    }
+  ],
+  "files": [
+    {
+      "path": "node_modules/@earendil-works/pi-agent-core/package.json",
+      "beforeHash": "3ee9a0f81587b917e7a010e4391fc10d2b04fa48091b693bffebe3b9b55e9f14",
+      "afterHash": "e7574956be7a856160afe5befe7c125f1ef2303cb7e2ac6355a09408ad2084a0",
+      "edits": [
+        {
+          "start": 645,
+          "end": 653,
+          "before": "\"1.3.27\"",
+          "after": "\"1.4.2\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js",
+      "beforeHash": "360298eff89e8c517c213880088db33c93b56ba737c91e885b22e7e125ca5d55",
+      "afterHash": "4e5a9afac49db59e54a365d8697f9ddb4f6b9c76346a88f871c0d2c7e6989635",
+      "edits": [
+        {
+          "start": 7924,
+          "end": 8032,
+          "before": "class PiAnthropic extends Anthropic {\n    _shouldResolveDefaultCredentials() {\n        return false;\n    }\n}",
+          "after": "class PiAnthropic extends Anthropic {\n  constructor(options = {}) {\n    super({\n      ...options,\n      // Pi/Langfuse owns tracing and privacy; env must not enable a second\n      // content-capturing instrumentation path after the SDK upgrade.\n      openTelemetry: false,\n      defaultHeaders: { \"anthropic-version\": \"2023-06-01\", ...options.defaultHeaders }\n    });\n  }\n  _shouldResolveDefaultCredentials() {\n    return false;\n  }\n  async apiKeyAuth(options) {\n    const headers = await super.apiKeyAuth(options);\n    if (headers && this.apiKey !== null) {\n      headers.values.delete(\"authorization\");\n      headers.values.set(\"x-api-key\", this.apiKey);\n    }\n    return headers;\n  }\n}"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/amazon-bedrock.models.d.ts",
+      "beforeHash": "f9bbaccb4dfb604835a05addfe9e114b7ab554142ba14965da96756630ce0fb9",
+      "afterHash": "cc755f9bdfcaaf54ac06c164337e2a122f19ac0659f69d9e7786e62898ebf1e2",
+      "edits": [
+        {
+          "start": 19,
+          "end": 47,
+          "before": "\"./data/amazon-bedrock.json\"",
+          "after": "\"./data/amazon-bedrock.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/ant-ling.models.d.ts",
+      "beforeHash": "6c42e276e84e815b2a96fe59dde716fa853ef6ffe9e91b1f33bcbd3170a67161",
+      "afterHash": "041acadfa64a5ae022024f6474d6ebcfbe032ae222306f98849e15f40c3e125c",
+      "edits": [
+        {
+          "start": 19,
+          "end": 41,
+          "before": "\"./data/ant-ling.json\"",
+          "after": "\"./data/ant-ling.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/anthropic.models.d.ts",
+      "beforeHash": "5716a56c158d2ed854c4ea54e2d586a356886351ad7b628b611ecabaff283571",
+      "afterHash": "d84b4e10a56fcdd2009f2fdd00304ade4924d3927e8cec89f381ece85683e587",
+      "edits": [
+        {
+          "start": 19,
+          "end": 42,
+          "before": "\"./data/anthropic.json\"",
+          "after": "\"./data/anthropic.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/azure.models.d.ts",
+      "beforeHash": "ddfca18728b322b0d396b958f4ac2a1bd3705f9283bdba8280bfb2acafeaff7f",
+      "afterHash": "5d517b8eca4369d0d75a74c7610d448d5c6586a338c46da91f900a23dd43db80",
+      "edits": [
+        {
+          "start": 19,
+          "end": 38,
+          "before": "\"./data/azure.json\"",
+          "after": "\"./data/azure.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/baseten.models.d.ts",
+      "beforeHash": "348ab441fd1f9aad6c2fa0a41803383d1c4492802d433a479b18683991f35bd4",
+      "afterHash": "fab605dea2ca3cf8d9dfc23784a4df3d7f3e71e1dc3e8a25b7d439ea6c700c9a",
+      "edits": [
+        {
+          "start": 19,
+          "end": 40,
+          "before": "\"./data/baseten.json\"",
+          "after": "\"./data/baseten.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/cerebras.models.d.ts",
+      "beforeHash": "7405e41f021629f7b79645b3f940c0686488339935332df5f8e5c205b61c94bf",
+      "afterHash": "ba681bbeddd47fa1f6efbecac82fa74b7fe4ac5cb3f8be20a1772e074943e093",
+      "edits": [
+        {
+          "start": 19,
+          "end": 41,
+          "before": "\"./data/cerebras.json\"",
+          "after": "\"./data/cerebras.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/cloudflare-ai-gateway.models.d.ts",
+      "beforeHash": "304d9663628935d84749c52e4390013680b57b839f9603975b914e7b350a5f3e",
+      "afterHash": "a4c8ab2d2fdb51cfadae8c807567c97cb245ad3031481107b3be276398c22f69",
+      "edits": [
+        {
+          "start": 19,
+          "end": 54,
+          "before": "\"./data/cloudflare-ai-gateway.json\"",
+          "after": "\"./data/cloudflare-ai-gateway.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/cloudflare-workers-ai.models.d.ts",
+      "beforeHash": "16a86e738a9bd3f081ba4d74a0d20cc252599260e4f59f76ea32cc5042dac7ee",
+      "afterHash": "d8fde80d0e3cffcb70b5a3765b05d022fcd7f196b3147cf6b87850ff56564cc4",
+      "edits": [
+        {
+          "start": 19,
+          "end": 54,
+          "before": "\"./data/cloudflare-workers-ai.json\"",
+          "after": "\"./data/cloudflare-workers-ai.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/deepseek.models.d.ts",
+      "beforeHash": "84c756d33897450e1349ceec787387dbdd2b3b20f07f4e5837d2896cce2590bd",
+      "afterHash": "8eabf5ad71e18dec49f14207703b7b864bf6b2ccf2cff929da2ba9668b818251",
+      "edits": [
+        {
+          "start": 19,
+          "end": 41,
+          "before": "\"./data/deepseek.json\"",
+          "after": "\"./data/deepseek.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/fireworks.models.d.ts",
+      "beforeHash": "3d80673b01670d38bdf3ab5d7623d4be221f35c2ce88af967fe12e4f345cb2fb",
+      "afterHash": "e726f1a231f2a46369f56c24470b20c1ca8219912be7f051eece1826f13bcb14",
+      "edits": [
+        {
+          "start": 19,
+          "end": 42,
+          "before": "\"./data/fireworks.json\"",
+          "after": "\"./data/fireworks.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/github-copilot.models.d.ts",
+      "beforeHash": "9bf419386222c85540b548d23c98ce0b201896dc729fb2738386f3811bb8a347",
+      "afterHash": "aa636561f670605f4e15582f9b6787d40da06d253505ba82f5694e13ef71e6ec",
+      "edits": [
+        {
+          "start": 19,
+          "end": 47,
+          "before": "\"./data/github-copilot.json\"",
+          "after": "\"./data/github-copilot.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/google-vertex.models.d.ts",
+      "beforeHash": "5aa5cb075dfa0df9dc59a656273fc9e11ead1d6dc9ff429c280051dad71c5817",
+      "afterHash": "02509cb7a5ce609cacebd3cf5e2d7cd1f17ec263f3ed3a7d89842584885474fc",
+      "edits": [
+        {
+          "start": 19,
+          "end": 46,
+          "before": "\"./data/google-vertex.json\"",
+          "after": "\"./data/google-vertex.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/google.models.d.ts",
+      "beforeHash": "3f66b4a6446cfb7d3c3daa32b1db7aa1cbe4e532bed1786b49d30cdda78e2a7d",
+      "afterHash": "ecc1c0a7327c707ad379ed958c90f44da7b360a164d1d56c6ba87b7379f7591c",
+      "edits": [
+        {
+          "start": 19,
+          "end": 39,
+          "before": "\"./data/google.json\"",
+          "after": "\"./data/google.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/groq.models.d.ts",
+      "beforeHash": "4463d153d9b7934ed68fb3669da55caf2d58f8cbf7ebf1c5907f1b2013cf484a",
+      "afterHash": "a76d33cfc591cf8c438adf33353d3d567da626ff20563a2c334906985f92b617",
+      "edits": [
+        {
+          "start": 19,
+          "end": 37,
+          "before": "\"./data/groq.json\"",
+          "after": "\"./data/groq.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/huggingface.models.d.ts",
+      "beforeHash": "cb2a8d6ed22849cf37f5fce197e332827562b02491a95347a33c7d93d037300a",
+      "afterHash": "ddb88969bc28410404d082ac5639ca6a950aa857beb18d0df8ef24d5fe6f7ad0",
+      "edits": [
+        {
+          "start": 19,
+          "end": 44,
+          "before": "\"./data/huggingface.json\"",
+          "after": "\"./data/huggingface.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/kimi-coding.models.d.ts",
+      "beforeHash": "f32a4f4881f8dfbf36029210ca95c8d79a13a8ed547e150aee1dca41497769c2",
+      "afterHash": "0d34193857579b4010dd545d20d08c39946bf6a5ee1cc967f299198a3cd0543c",
+      "edits": [
+        {
+          "start": 19,
+          "end": 44,
+          "before": "\"./data/kimi-coding.json\"",
+          "after": "\"./data/kimi-coding.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/meta.models.d.ts",
+      "beforeHash": "b306641f42d52cb61a8795fffff6f5c27eff3023aba0b216b50b35a7e1af6550",
+      "afterHash": "b2f3ce346446b571385797db866f1e4e5431d0c99ae94dfc1cdd71accb9b15aa",
+      "edits": [
+        {
+          "start": 19,
+          "end": 37,
+          "before": "\"./data/meta.json\"",
+          "after": "\"./data/meta.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/minimax-cn.models.d.ts",
+      "beforeHash": "3ab4c501ea2ceaac0942885e04f950c8d8331701bdb919b1b4737cad63341703",
+      "afterHash": "48262e1845c4589f9bb611d5bef1f03ce94d7b5828ab36a11010e37a2d42a034",
+      "edits": [
+        {
+          "start": 19,
+          "end": 43,
+          "before": "\"./data/minimax-cn.json\"",
+          "after": "\"./data/minimax-cn.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/minimax.models.d.ts",
+      "beforeHash": "9259fb772bc21b7083d426474f71bc92d8712aabb0062ecb3b1660f47fa8d9a3",
+      "afterHash": "841ea3b113ec501d996587326aeb65f19063b5770fb9641179bf47e2b38261a7",
+      "edits": [
+        {
+          "start": 19,
+          "end": 40,
+          "before": "\"./data/minimax.json\"",
+          "after": "\"./data/minimax.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/mistral.models.d.ts",
+      "beforeHash": "edd4c3edb2d4fbcc9aa7a6380409fe40ac1d92ab4291b6ddfe796e4ab5b92788",
+      "afterHash": "0749fcb44510664fa7026adb85714ecb4f6927bb6ead882d72a6bda6d5fb2dab",
+      "edits": [
+        {
+          "start": 19,
+          "end": 40,
+          "before": "\"./data/mistral.json\"",
+          "after": "\"./data/mistral.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/moonshotai-cn.models.d.ts",
+      "beforeHash": "940d9549758b6aafb152493458182d2cac316a7bec8f094dc8a2e2f4383816d8",
+      "afterHash": "0ae31b13e6152a3cd779656daf7f68f7aaae2c2694c52728af41faf6d5291671",
+      "edits": [
+        {
+          "start": 19,
+          "end": 46,
+          "before": "\"./data/moonshotai-cn.json\"",
+          "after": "\"./data/moonshotai-cn.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/moonshotai.models.d.ts",
+      "beforeHash": "26f9e98bcaa1d33ca3db230f389d67f23c266ae5e8591f0aa333dc4bc1e12767",
+      "afterHash": "27166a981d95c7b44a6ef19e16db0f416eba6042bb75636361374a9a120dcf24",
+      "edits": [
+        {
+          "start": 19,
+          "end": 43,
+          "before": "\"./data/moonshotai.json\"",
+          "after": "\"./data/moonshotai.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/nvidia.models.d.ts",
+      "beforeHash": "4dc7bef5ac3ec5fe682e916066578bc12bfcc494c5f4562e8ffb006dd246e16b",
+      "afterHash": "ab1fb8edf0c97f9454e83ddb6d5fedf7b80d43069385e73be6e5acef7fdae14a",
+      "edits": [
+        {
+          "start": 19,
+          "end": 39,
+          "before": "\"./data/nvidia.json\"",
+          "after": "\"./data/nvidia.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/openai-codex.models.d.ts",
+      "beforeHash": "a52d465ce5857d1af2d35c5c834e1c02ddf2e3a11c5a1220a70937d3b3b80a31",
+      "afterHash": "acb25b3cfe5ea5e47bceb7a685303786a5eac8ac6039ada6a023b54027c3296b",
+      "edits": [
+        {
+          "start": 19,
+          "end": 45,
+          "before": "\"./data/openai-codex.json\"",
+          "after": "\"./data/openai-codex.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/openai.models.d.ts",
+      "beforeHash": "439137a5bb74930434a12c513bb0139c7a9015afdf74bced0b7767312b68a3e4",
+      "afterHash": "662e15021db148ce5d8c558abfd137799361e9e79569cf0edd57b9b00ba678bb",
+      "edits": [
+        {
+          "start": 19,
+          "end": 39,
+          "before": "\"./data/openai.json\"",
+          "after": "\"./data/openai.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/opencode-go.models.d.ts",
+      "beforeHash": "e53f4cad7785fa3401eb1af9344caec11804a245cebde85339a1efe265f78129",
+      "afterHash": "db237a3096045ce1b3a58d3a3a291c7fb951faef8afd823b5b6e47a5bc27a412",
+      "edits": [
+        {
+          "start": 19,
+          "end": 44,
+          "before": "\"./data/opencode-go.json\"",
+          "after": "\"./data/opencode-go.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/opencode.models.d.ts",
+      "beforeHash": "8f56b0578368eb7d3e36bae2937e28957cd20ca93362af1e8f247759a3d4b4b7",
+      "afterHash": "ad59e35377515084c6738c46ec930c272e7bba06de26633d79948e24d5386937",
+      "edits": [
+        {
+          "start": 19,
+          "end": 41,
+          "before": "\"./data/opencode.json\"",
+          "after": "\"./data/opencode.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/openrouter.models.d.ts",
+      "beforeHash": "2dc5979e9b14905bd652f63c47dab776e300b33d10b1042a3072ca2a89adef1d",
+      "afterHash": "007e7ddddbbc7bd78da32d92f0ccd117adb1d6a16ef690759a1ed449e344bd52",
+      "edits": [
+        {
+          "start": 19,
+          "end": 43,
+          "before": "\"./data/openrouter.json\"",
+          "after": "\"./data/openrouter.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/qwen-token-plan-cn.models.d.ts",
+      "beforeHash": "40b9907385a7536e592fcffb5784f6a7f85760242b859c5b32f51daeb41f9f2d",
+      "afterHash": "020c4095e5dbc33d122b3375f8777f36dacb99a166661610a4d878d1c7edf885",
+      "edits": [
+        {
+          "start": 19,
+          "end": 51,
+          "before": "\"./data/qwen-token-plan-cn.json\"",
+          "after": "\"./data/qwen-token-plan-cn.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/qwen-token-plan-individual.models.d.ts",
+      "beforeHash": "f8aeba3b60a82e5b73a1d08c32bf1408fd0f30b35761b09d794886a3d7237088",
+      "afterHash": "723b9c0125ae3f4fc163f98e02f03b60df90e82fd3be86b03f684d1e339d5977",
+      "edits": [
+        {
+          "start": 19,
+          "end": 59,
+          "before": "\"./data/qwen-token-plan-individual.json\"",
+          "after": "\"./data/qwen-token-plan-individual.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/qwen-token-plan.models.d.ts",
+      "beforeHash": "cf556ae5857082817e3faa6ca83ba45cc9fd75bd697da0a4e0ca589676810622",
+      "afterHash": "95a64c03e1b1ff4cdd4de20cdd37525ca7f3b677aa877ce1a3710fdf4de1bfea",
+      "edits": [
+        {
+          "start": 19,
+          "end": 48,
+          "before": "\"./data/qwen-token-plan.json\"",
+          "after": "\"./data/qwen-token-plan.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/radius.models.d.ts",
+      "beforeHash": "7edc96239f4789846118fba9276796dacbeb9d662629043a3aa46fd184126a22",
+      "afterHash": "9293b3420e229a5ad49fd64979a06330ed896cfaab4fe9ac858526e52fde88b2",
+      "edits": [
+        {
+          "start": 19,
+          "end": 39,
+          "before": "\"./data/radius.json\"",
+          "after": "\"./data/radius.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/together.models.d.ts",
+      "beforeHash": "5f1f01af7dbfc461b328d97e72d80c09383350475ef61663cf6dd248bfa1ba57",
+      "afterHash": "12ef99bd02efd23f41d616696b06fb31db0abccb6e6dc7258edbed37cbe2874e",
+      "edits": [
+        {
+          "start": 19,
+          "end": 41,
+          "before": "\"./data/together.json\"",
+          "after": "\"./data/together.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/typesafe.models.d.ts",
+      "beforeHash": "b8579a2f3bf2dd435ea3f71fcde89a2a91cdd5651f85e8279d80618453aad541",
+      "afterHash": "af4ef1a6b87c1354c5dfe349002c1f9c8bfda286ab432d6d7dd34e0c64afe5b7",
+      "edits": [
+        {
+          "start": 19,
+          "end": 41,
+          "before": "\"./data/typesafe.json\"",
+          "after": "\"./data/typesafe.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/vercel-ai-gateway.models.d.ts",
+      "beforeHash": "5d55ff0da91c7f7da0ba9e33412cafd45b6636bbb58147abb157b7c3c5ab1121",
+      "afterHash": "1396d5adce099cd2ce984f98f12542ec8606d74ac99b12b9ba64184107e6ddbc",
+      "edits": [
+        {
+          "start": 19,
+          "end": 50,
+          "before": "\"./data/vercel-ai-gateway.json\"",
+          "after": "\"./data/vercel-ai-gateway.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/xai.models.d.ts",
+      "beforeHash": "533c26f75a6f497cb9c541baee26ecbe5db3b1882b218e9f007e91f289996c6c",
+      "afterHash": "fee69c359fe7a9b2ecb881f5393340c7b2d62ca089689b990236ba74e2f5ebad",
+      "edits": [
+        {
+          "start": 19,
+          "end": 36,
+          "before": "\"./data/xai.json\"",
+          "after": "\"./data/xai.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/xiaomi-token-plan-ams.models.d.ts",
+      "beforeHash": "ff645be4cc571e4481d8d2ea4b7d66f66bf77eeda046ee743eb26febfde56031",
+      "afterHash": "5959d15e98bb0c9acde77371fb6f6b82416d431c75f22c90b2ff2a580e8c0663",
+      "edits": [
+        {
+          "start": 19,
+          "end": 54,
+          "before": "\"./data/xiaomi-token-plan-ams.json\"",
+          "after": "\"./data/xiaomi-token-plan-ams.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/xiaomi-token-plan-cn.models.d.ts",
+      "beforeHash": "8ee6488388fc7f031ac725bd5f199fa5d8b45e937c4619f99be547c7c2760085",
+      "afterHash": "48f2e90d500e7369eb710adca3fa3b020175b0f423c7ab0cf4dd30ecd2cc2aa9",
+      "edits": [
+        {
+          "start": 19,
+          "end": 53,
+          "before": "\"./data/xiaomi-token-plan-cn.json\"",
+          "after": "\"./data/xiaomi-token-plan-cn.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/xiaomi-token-plan-sgp.models.d.ts",
+      "beforeHash": "565d4e3b1da1b6a6e59ae5b82e8ce8b7b2e3b463d95175b5292d263ada9ee8c4",
+      "afterHash": "191175d2a663a37016f69a26109f996e6ad0145ea0942ad8d36dfc440168efc4",
+      "edits": [
+        {
+          "start": 19,
+          "end": 54,
+          "before": "\"./data/xiaomi-token-plan-sgp.json\"",
+          "after": "\"./data/xiaomi-token-plan-sgp.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/xiaomi.models.d.ts",
+      "beforeHash": "01a4127bcf26e6486117401b9b0dc84b029c9a47513757e8936ad509b128d5b9",
+      "afterHash": "62d419c51c7e0b55746c60c7fed12d8bda7fee0257ba7f61285408d61bfcd97a",
+      "edits": [
+        {
+          "start": 19,
+          "end": 39,
+          "before": "\"./data/xiaomi.json\"",
+          "after": "\"./data/xiaomi.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/zai-coding-cn.models.d.ts",
+      "beforeHash": "f4beb944fa7fecb2997561640601d0bb86422f6ada631f70bb150bb7525e4fae",
+      "afterHash": "59a9d9f5a9d805cd65f68eb954854140663b64ab6a5974660ba9b8c75164b7c9",
+      "edits": [
+        {
+          "start": 19,
+          "end": 46,
+          "before": "\"./data/zai-coding-cn.json\"",
+          "after": "\"./data/zai-coding-cn.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/dist/providers/zai.models.d.ts",
+      "beforeHash": "1571a7c377bc97e033766aad30d74888d4928689aa10e8364c4302b184527d2c",
+      "afterHash": "45e071166be0cbf036fe89cf8d05fa64012de51bd50fff4697a2a28f0beb3bb5",
+      "edits": [
+        {
+          "start": 19,
+          "end": 36,
+          "before": "\"./data/zai.json\"",
+          "after": "\"./data/zai.json\" with { type: \"json\" }"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-ai/package.json",
+      "beforeHash": "36df91142c18a5912eafab0f2783bb4d88cdd101c5c5e7fd9173d4387cc5cced",
+      "afterHash": "e1618cbc9040be065cb22dfc3630155b478c8ee63baf54c1ba2b94ae21a056a3",
+      "edits": [
+        {
+          "start": 1991,
+          "end": 2000,
+          "before": "\"0.129.0\"",
+          "after": "\"1.1.0\""
+        },
+        {
+          "start": 2039,
+          "end": 2049,
+          "before": "\"3.1127.0\"",
+          "after": "\"3.1155.0\""
+        },
+        {
+          "start": 2113,
+          "end": 2121,
+          "before": "\"2.21.0\"",
+          "after": "\"2.30.0\""
+        },
+        {
+          "start": 2239,
+          "end": 2247,
+          "before": "\"7.19.0\"",
+          "after": "\"7.41.0\""
+        },
+        {
+          "start": 2289,
+          "end": 2297,
+          "before": "\"1.3.27\"",
+          "after": "\"1.4.2\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-codemode/package.json",
+      "beforeHash": "fd9ffde93569732ab626529ca689a0e8ee5c549d449a6ce8e9f0748ab8df3242",
+      "afterHash": "0e534d0b747d9e75333fa35f51abffb2bcc2385436d38ce8bc5f2dbf4e841ebb",
+      "edits": [
+        {
+          "start": 1612,
+          "end": 1619,
+          "before": "\"3.6.2\"",
+          "after": "\"3.6.3\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-coding-agent/dist/core/tools/find.d.ts",
+      "beforeHash": "8e675dc76b8824936f0814ab2939c9dedbeadaa3cd6eca3e6754f22f7ba45cb7",
+      "afterHash": "8fc576a38a7b496e1bba3d1eed2fa4a5a194f927cf61692ff2a63578409b256a",
+      "edits": [
+        {
+          "start": 447,
+          "end": 464,
+          "before": "path.PlatformPath",
+          "after": "typeof path"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-coding-agent/dist/utils/syntax-highlight.js",
+      "beforeHash": "066a7fe4b550466a92a434c066a1e6242fe7a637d0450fe77ed2c47ead4c6c14",
+      "afterHash": "988a9d04ff6ba7f812418144684798cdb247daecaed7c41d48b061db40ac9f29",
+      "edits": [
+        {
+          "start": 17,
+          "end": 43,
+          "before": "\"highlight.js/lib/core.js\"",
+          "after": "\"highlight.js/lib/core\""
+        },
+        {
+          "start": 62,
+          "end": 98,
+          "before": "\"highlight.js/lib/languages/bash.js\"",
+          "after": "\"highlight.js/lib/languages/bash\""
+        },
+        {
+          "start": 114,
+          "end": 147,
+          "before": "\"highlight.js/lib/languages/c.js\"",
+          "after": "\"highlight.js/lib/languages/c\""
+        },
+        {
+          "start": 165,
+          "end": 200,
+          "before": "\"highlight.js/lib/languages/cpp.js\"",
+          "after": "\"highlight.js/lib/languages/cpp\""
+        },
+        {
+          "start": 221,
+          "end": 259,
+          "before": "\"highlight.js/lib/languages/csharp.js\"",
+          "after": "\"highlight.js/lib/languages/csharp\""
+        },
+        {
+          "start": 278,
+          "end": 314,
+          "before": "\"highlight.js/lib/languages/dart.js\"",
+          "after": "\"highlight.js/lib/languages/dart\""
+        },
+        {
+          "start": 331,
+          "end": 365,
+          "before": "\"highlight.js/lib/languages/go.js\"",
+          "after": "\"highlight.js/lib/languages/go\""
+        },
+        {
+          "start": 386,
+          "end": 424,
+          "before": "\"highlight.js/lib/languages/groovy.js\"",
+          "after": "\"highlight.js/lib/languages/groovy\""
+        },
+        {
+          "start": 443,
+          "end": 479,
+          "before": "\"highlight.js/lib/languages/java.js\"",
+          "after": "\"highlight.js/lib/languages/java\""
+        },
+        {
+          "start": 504,
+          "end": 546,
+          "before": "\"highlight.js/lib/languages/javascript.js\"",
+          "after": "\"highlight.js/lib/languages/javascript\""
+        },
+        {
+          "start": 565,
+          "end": 601,
+          "before": "\"highlight.js/lib/languages/json.js\"",
+          "after": "\"highlight.js/lib/languages/json\""
+        },
+        {
+          "start": 622,
+          "end": 660,
+          "before": "\"highlight.js/lib/languages/kotlin.js\"",
+          "after": "\"highlight.js/lib/languages/kotlin\""
+        },
+        {
+          "start": 678,
+          "end": 713,
+          "before": "\"highlight.js/lib/languages/lua.js\"",
+          "after": "\"highlight.js/lib/languages/lua\""
+        },
+        {
+          "start": 731,
+          "end": 766,
+          "before": "\"highlight.js/lib/languages/nix.js\"",
+          "after": "\"highlight.js/lib/languages/nix\""
+        },
+        {
+          "start": 785,
+          "end": 821,
+          "before": "\"highlight.js/lib/languages/perl.js\"",
+          "after": "\"highlight.js/lib/languages/perl\""
+        },
+        {
+          "start": 839,
+          "end": 874,
+          "before": "\"highlight.js/lib/languages/php.js\"",
+          "after": "\"highlight.js/lib/languages/php\""
+        },
+        {
+          "start": 895,
+          "end": 933,
+          "before": "\"highlight.js/lib/languages/python.js\"",
+          "after": "\"highlight.js/lib/languages/python\""
+        },
+        {
+          "start": 952,
+          "end": 988,
+          "before": "\"highlight.js/lib/languages/ruby.js\"",
+          "after": "\"highlight.js/lib/languages/ruby\""
+        },
+        {
+          "start": 1007,
+          "end": 1043,
+          "before": "\"highlight.js/lib/languages/rust.js\"",
+          "after": "\"highlight.js/lib/languages/rust\""
+        },
+        {
+          "start": 1063,
+          "end": 1100,
+          "before": "\"highlight.js/lib/languages/scala.js\"",
+          "after": "\"highlight.js/lib/languages/scala\""
+        },
+        {
+          "start": 1120,
+          "end": 1157,
+          "before": "\"highlight.js/lib/languages/swift.js\"",
+          "after": "\"highlight.js/lib/languages/swift\""
+        },
+        {
+          "start": 1182,
+          "end": 1224,
+          "before": "\"highlight.js/lib/languages/typescript.js\"",
+          "after": "\"highlight.js/lib/languages/typescript\""
+        },
+        {
+          "start": 1856,
+          "end": 1883,
+          "before": "\"highlight.js/lib/index.js\"",
+          "after": "\"highlight.js\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-coding-agent/package.json",
+      "beforeHash": "df6883685382d6a914e5797232744c26579fe7db5576ea0e9c859d018ca2d54e",
+      "afterHash": "84fad08dd66a922f1baf31abc5e9baa6b5d9c4d58326959c3ff727dc65697dda",
+      "edits": [
+        {
+          "start": 2924,
+          "end": 2931,
+          "before": "\"6.0.0\"",
+          "after": "\"6.0.1\""
+        },
+        {
+          "start": 2969,
+          "end": 2976,
+          "before": "\"8.0.4\"",
+          "after": "\"9.0.0\""
+        },
+        {
+          "start": 3023,
+          "end": 3031,
+          "before": "\"10.7.3\"",
+          "after": "\"11.12.0\""
+        },
+        {
+          "start": 3054,
+          "end": 3061,
+          "before": "\"9.0.3\"",
+          "after": "\"10.1.1\""
+        },
+        {
+          "start": 3075,
+          "end": 3082,
+          "before": "\"7.0.8\"",
+          "after": "\"7.0.13\""
+        },
+        {
+          "start": 3176,
+          "end": 3183,
+          "before": "\"3.6.2\"",
+          "after": "\"3.6.3\""
+        },
+        {
+          "start": 3219,
+          "end": 3227,
+          "before": "\"1.3.27\"",
+          "after": "\"1.4.2\""
+        },
+        {
+          "start": 3241,
+          "end": 3249,
+          "before": "\"8.10.2\"",
+          "after": "\"8.12.3\""
+        },
+        {
+          "start": 3261,
+          "end": 3268,
+          "before": "\"2.9.0\"",
+          "after": "\"2.9.1\""
+        },
+        {
+          "start": 3305,
+          "end": 3312,
+          "before": "\"7.6.6\"",
+          "after": "\"8.8.1\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@earendil-works/pi-tui/package.json",
+      "beforeHash": "49362a3815b3f69728c68243609d63355aa54b4c374414c5b037560b41ca6038",
+      "afterHash": "9af5b461cd3428cf8c13897ef58158aba031a854aaec59aa17cbf9acd01c1f5e",
+      "edits": [
+        {
+          "start": 1482,
+          "end": 1489,
+          "before": "\"1.6.0\"",
+          "after": "\"1.7.0\""
+        },
+        {
+          "start": 1503,
+          "end": 1512,
+          "before": "\"18.0.11\"",
+          "after": "\"18.1.1\""
+        },
+        {
+          "start": 1539,
+          "end": 1546,
+          "before": "\"0.1.2\"",
+          "after": "\"0.1.3\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@google/genai/dist/node/index.cjs",
+      "beforeHash": "3459305411f66405e2fa04dfb63f0d8b25e58eae9eb1dfd8f66a77a2b7dc20f4",
+      "afterHash": "7538dd4ec1bedbc65dad1b66307df8808acccd2a133ce110f5dc516473c8ca8c",
+      "edits": [
+        {
+          "start": 28,
+          "end": 46,
+          "before": "require('p-retry')",
+          "after": "require('p-retry').default"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@google/genai/dist/vertex_internal/index.cjs",
+      "beforeHash": "6730138f35102abac73872b487f5a66477d30a12b7c76ce5b8ea9feb9b97a507",
+      "afterHash": "54895946b1f9023e81f03f2b2e8b4c1771a8e76f34f2563d18fcae137654bcb2",
+      "edits": [
+        {
+          "start": 28,
+          "end": 46,
+          "before": "require('p-retry')",
+          "after": "require('p-retry').default"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@google/genai/package.json",
+      "beforeHash": "e934aa51cbec5a627133be862aae6707773869453c6997e09939658e5d50da60",
+      "afterHash": "7ea3c0469d07cf6f3d22a452b33bcadc3968d0597581f760a67aad539222702a",
+      "edits": [
+        {
+          "start": 6084,
+          "end": 6093,
+          "before": "\"^10.3.0\"",
+          "after": "\"11.3.1\""
+        },
+        {
+          "start": 6110,
+          "end": 6118,
+          "before": "\"^4.6.2\"",
+          "after": "\"8.0.1\""
+        },
+        {
+          "start": 6138,
+          "end": 6146,
+          "before": "\"^7.5.4\"",
+          "after": "\"8.8.1\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/@types/node/package.json",
+      "beforeHash": "e9bf302124358d90ec233c509c4f9fb2223129b988da8147b5c1bf835f652e86",
+      "afterHash": "a84218f088de8914421282fc96021dbc0464bda7793e04e1167d7e5ce411fe0e",
+      "edits": [
+        {
+          "start": 3876,
+          "end": 3884,
+          "before": "\"~8.9.0\"",
+          "after": "\"8.12.3\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/brace-expansion/package.json",
+      "beforeHash": "8af7dc0916002266f3b01459ef691d9f834d8ecdb0e021263280a50b913d85fa",
+      "afterHash": "c8837da39be59131fa4735495343199eef17083915776a9d5aca9ebe8b8831a1",
+      "edits": [
+        {
+          "start": 1179,
+          "end": 1187,
+          "before": "\"^4.0.2\"",
+          "after": "\"5.0.0\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/cross-spawn/lib/util/resolveCommand.js",
+      "beforeHash": "e525fe739aba01cf5eee6473df449cdda93df6266effa8eae0fcfb9a4e6c5de6",
+      "afterHash": "5945ed7a3f4a49bfab8082d74a55228df8cb7b84f59c884f6eecaa08d46339c2",
+      "edits": [
+        {
+          "start": 96,
+          "end": 115,
+          "before": "require('path-key')",
+          "after": "require('path-key').default"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/cross-spawn/package.json",
+      "beforeHash": "2e106cd9b4ae4e34ead35218371a0d4e172da72515a4f8f97d69a2e1fe3dee82",
+      "afterHash": "aefb2a255b6c927fd550dbb402da7ee0583efb0a0a22f2dfa993b7b90e1c7207",
+      "edits": [
+        {
+          "start": 1124,
+          "end": 1132,
+          "before": "\"^3.1.0\"",
+          "after": "\"4.0.0\""
+        },
+        {
+          "start": 1180,
+          "end": 1188,
+          "before": "\"^2.0.1\"",
+          "after": "\"7.0.0\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/fetch-blob/from.js",
+      "beforeHash": "4d67ea60d843ee63c87b8bf36521aab74fd4847dd5377ff5a76b103c3b1208be",
+      "afterHash": "3752558efcb7eb0b73331c959db59f79ea781b1832ee2bcb6d7b29c68d5733f2",
+      "edits": [
+        {
+          "start": 220,
+          "end": 264,
+          "before": "import DOMException from 'node-domexception'",
+          "after": "import 'node-domexception';"
+        },
+        {
+          "start": 3844,
+          "end": 3856,
+          "before": "DOMException",
+          "after": "globalThis.DOMException"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/fetch-blob/package.json",
+      "beforeHash": "cf93ab41c1eafd7f637a514602b18de212da1242dcb5a356c0a9c510a1edb26f",
+      "afterHash": "9e4f314c1779eaeff13537382d19e2f0627aecb5eeea3470a9034d0110ae1b22",
+      "edits": [
+        {
+          "start": 1551,
+          "end": 1559,
+          "before": "\"^1.0.0\"",
+          "after": "\"2.0.2\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/formdata-polyfill/esm.min.js",
+      "beforeHash": "20c154d9698bdaaeb4101be7eb40dca8173afa264597889617826209219fa8aa",
+      "afterHash": "aefe1e33b9531da3ac9604e96fc8b9052a6097edb3929272d0efbbdbc6de4689",
+      "edits": [
+        {
+          "start": 92,
+          "end": 118,
+          "before": "import C from 'fetch-blob'",
+          "after": "import { Blob as C } from 'fetch-blob';"
+        },
+        {
+          "start": 119,
+          "end": 153,
+          "before": "import F from 'fetch-blob/file.js'",
+          "after": "import { File as F } from 'fetch-blob/file.js';"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/formdata-polyfill/package.json",
+      "beforeHash": "09767e86a596171ef17e8ec4977eb11f530654740fa3105dbbd7cd545753421e",
+      "afterHash": "c686ba6e6f07e7b8898d83db96009b1540c74e001475bbc743df588896e1571a",
+      "edits": [
+        {
+          "start": 1088,
+          "end": 1096,
+          "before": "\"^3.1.2\"",
+          "after": "\"4.0.0\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/gaxios/package.json",
+      "beforeHash": "e97ae502c8a8bfccef906c7f26e0adb050975a6d5e1c4feee5172626e61f6ea5",
+      "afterHash": "081a6f3f410ececd681bbca3178cb68a7e96ad1091c32ad93388fe3269eff497",
+      "edits": [
+        {
+          "start": 2440,
+          "end": 2448,
+          "before": "\"^7.0.1\"",
+          "after": "\"9.1.0\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/json-bigint/package.json",
+      "beforeHash": "1c3b07ce46552112606922f0782b316383529b3da935d637c0606cb38a8caa5a",
+      "afterHash": "be573dfc54bab35ae1e6ae6e908605338f9d39fbddba8a5191e263a3ad77f062",
+      "edits": [
+        {
+          "start": 598,
+          "end": 606,
+          "before": "\"^9.0.0\"",
+          "after": "\"11.1.5\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/json-schema-to-ts/package.json",
+      "beforeHash": "9439fa620a0f7a930950239ec4445d902c7d29590cddf0985a83bea531b2e81e",
+      "afterHash": "95737594d5c5002bbecfd08037ad2045649bf21abc0dae8e6209d5e0e06f3433",
+      "edits": [
+        {
+          "start": 1322,
+          "end": 1331,
+          "before": "\"^7.18.3\"",
+          "after": "\"8.0.7\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/node-fetch/package.json",
+      "beforeHash": "058acbc2474901ffa0b95c3f9d0903111426b118b55f928300e448d7252fc27d",
+      "afterHash": "1d94fbcc497c78c050fe4940d73be94eb35d92116ab4da93e0e35dc312fb357d",
+      "edits": [
+        {
+          "start": 1523,
+          "end": 1531,
+          "before": "\"^4.0.0\"",
+          "after": "\"8.0.0\""
+        },
+        {
+          "start": 1551,
+          "end": 1559,
+          "before": "\"^3.1.4\"",
+          "after": "\"4.0.0\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/node-fetch/src/body.js",
+      "beforeHash": "d020a3939fb74cc090b9f1bbbc9c911ca08bb63ea4ddf7f7e51fd7a9c727809d",
+      "afterHash": "4d6397d245199155aa027a0f59b87d2ecb4cf92194ef57cb67a233804d8e457a",
+      "edits": [
+        {
+          "start": 232,
+          "end": 262,
+          "before": "import Blob from 'fetch-blob';",
+          "after": "import { Blob } from 'fetch-blob';"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/node-fetch/src/index.js",
+      "beforeHash": "e0a76062a308610126191bb288925470a2fb84fbbe5c913b444165d64fd9c4b5",
+      "afterHash": "ee0a451ca66e93b7980aea412211ca474afb89e211609ad17918fb9aa394a020",
+      "edits": [
+        {
+          "start": 407,
+          "end": 456,
+          "before": "import dataUriToBuffer from 'data-uri-to-buffer';",
+          "after": "import { dataUriToBuffer } from 'data-uri-to-buffer';"
+        },
+        {
+          "start": 2080,
+          "end": 2084,
+          "before": "data",
+          "after": "data.buffer"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/openai/package.json",
+      "beforeHash": "47b7d0233c53a4dd42f5321cd5d06985b37b59907afa03780eeb3612bd837289",
+      "afterHash": "f3cf29eb989bb6c49cd382ae9eb70590f5428b569b6dae409a72c37e55f85396",
+      "edits": [
+        {
+          "start": 6920,
+          "end": 6934,
+          "before": "\">=9.15.1 <11\"",
+          "after": "\"11.3.1\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/proper-lockfile/lib/lockfile.js",
+      "beforeHash": "c517a976f7a31c8b1768cb8e7ac9936aee70299ae762548495016a79d64a6434",
+      "afterHash": "a5f8e60b299428a565856d499df99b7700531100955b3e3c5aa55c92082a06cf",
+      "edits": [
+        {
+          "start": 127,
+          "end": 149,
+          "before": "require('signal-exit')",
+          "after": "require('signal-exit').onExit"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/proper-lockfile/package.json",
+      "beforeHash": "23888ecc7abd83a8e98e132da556eda2172792cc04c4e6d157b590667802bd2a",
+      "afterHash": "ad4c1345a1c45b81b44bba4188cf5e54113ca91595ee0be6570060eacb082a2b",
+      "edits": [
+        {
+          "start": 1169,
+          "end": 1178,
+          "before": "\"^0.12.0\"",
+          "after": "\"0.13.1\""
+        },
+        {
+          "start": 1199,
+          "end": 1207,
+          "before": "\"^3.0.2\"",
+          "after": "\"4.1.0\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/shebang-command/index.js",
+      "beforeHash": "d98c3aa373c72016e990a723e919af495423bc4ac1daa0736c5f45fac0418d7f",
+      "afterHash": "35eea2676e45a6b1249e240366384566f1344dc79786376243f03627ce13fa65",
+      "edits": [
+        {
+          "start": 35,
+          "end": 59,
+          "before": "require('shebang-regex')",
+          "after": "require('shebang-regex').default"
+        }
+      ]
+    },
+    {
+      "path": "node_modules/shebang-command/package.json",
+      "beforeHash": "44de390ae5ed6c5f9758b8b9c90b93fa53977d5361731600429f1de08f4b3f30",
+      "afterHash": "d9d7a9d2029dc96b94fffeea37dbd9c1deb44b5d083f953cbb21c2377e5033f3",
+      "edits": [
+        {
+          "start": 480,
+          "end": 488,
+          "before": "\"^3.0.0\"",
+          "after": "\"4.0.0\""
+        }
+      ]
+    },
+    {
+      "path": "node_modules/standardwebhooks/package.json",
+      "beforeHash": "686397f0f0202e0b693cfd3f6241d7a8da3df326f9642867a484fbbd295690b6",
+      "afterHash": "93dd0884e92ba47fb80c8d62c3ec44889df2922397662dac58639cd892e0e7d4",
+      "edits": [
+        {
+          "start": 840,
+          "end": 848,
+          "before": "\"^1.0.0\"",
+          "after": "\"2.0.1\""
+        }
+      ]
+    }
+  ]
+}
